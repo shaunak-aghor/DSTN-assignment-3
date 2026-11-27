@@ -1,0 +1,8 @@
+build/
+mnt/
+*.img
+*.o
+*.a
+*.log
+.vscode/
+.idea/
