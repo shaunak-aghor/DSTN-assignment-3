@@ -46,6 +46,9 @@ static void test_file_read_debugfs_cat(void)
 
     fp = fopen("/tmp/test_file_src.bin", "wb");
     CHECK(fp != NULL);
+    if (fp == NULL) {
+        return;
+    }
     CHECK_EQ(fwrite(src, 1, sizeof(src), fp), sizeof(src));
     fclose(fp);
 
@@ -63,6 +66,11 @@ static void test_file_read_debugfs_cat(void)
 
     fp = fopen("/tmp/test_file_cat.bin", "rb");
     CHECK(fp != NULL);
+    if (fp == NULL) {
+        unlink("/tmp/test_file_src.bin");
+        unlink(tmp_img);
+        return;
+    }
     CHECK_EQ(fread(cat_buf, 1, sizeof(cat_buf), fp), sizeof(cat_buf));
     fclose(fp);
 
