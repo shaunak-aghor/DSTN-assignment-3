@@ -1,6 +1,7 @@
 #include "csum.h"
 #include "byteorder.h"
 #include "check.h"
+#include "crc32c.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -55,6 +56,7 @@ static void test_csum_roundtrip_and_flip(void)
     memset(&ino, 0, sizeof(ino));
     set_le16(&ino.i_mode, 0100644u);
     set_le32(&ino.i_generation, 42u);
+    set_le16(&ino.i_extra_isize, 32u);
     csum_inode_set(fs_seed, 12u, &ino);
     CHECK(csum_inode_verify(fs_seed, 12u, &ino));
     ino.i_size_lo ^= 1u;
@@ -162,9 +164,51 @@ static void test_csum_mkfs_image(void)
     fclose(fp);
 }
 
+static void test_csum_inode_low_only(void)
+{
+    uint8_t uuid[16] = {0x33u, 0x44u};
+    uint8_t ino_le[8];
+    uint32_t fs_seed = csum_fs_seed(uuid);
+    uint32_t seed = 0;
+    struct ext4_inode ino;
+    uint32_t raw_crc = 0;
+    uint16_t expected_lo = 0;
+
+    memset(&ino, 0, sizeof(ino));
+    set_le16(&ino.i_mode, 0100644u);
+    set_le32(&ino.i_generation, 99u);
+    /* i_extra_isize = 0 means i_checksum_hi is absent; sentinel bytes must be preserved. */
+    set_le16(&ino.i_extra_isize, 0u);
+    set_le16(&ino.i_checksum_hi, 0xCAFEu);
+
+    /* Independently compute low-16-bit checksum using crc32c directly. */
+    set_le32(ino_le, 15u);
+    set_le32(ino_le + 4, 99u);
+    seed = crc32c(fs_seed, ino_le, sizeof(ino_le));
+    raw_crc = crc32c(seed, &ino, sizeof(ino));
+    expected_lo = (uint16_t)(raw_crc & 0xFFFFu);
+
+    set_le16(&ino.i_checksum_lo, expected_lo);
+    CHECK(csum_inode_verify(fs_seed, 15u, &ino));
+
+    /* Setter produces the same low 16 bits and preserves the high-field offset bytes. */
+    set_le16(&ino.i_checksum_lo, 0u);
+    csum_inode_set(fs_seed, 15u, &ino);
+    CHECK_EQ(le16(ino.i_checksum_lo), expected_lo);
+    CHECK_EQ(le16(ino.i_checksum_hi), (uint16_t)0xCAFEu);
+
+    /* Modifying i_checksum_lo or the bytes at i_checksum_hi fails verification. */
+    ino.i_checksum_lo ^= 1u;
+    CHECK(!csum_inode_verify(fs_seed, 15u, &ino));
+    ino.i_checksum_lo ^= 1u;
+    ino.i_checksum_hi ^= 1u;
+    CHECK(!csum_inode_verify(fs_seed, 15u, &ino));
+}
+
 int main(void)
 {
     RUN_TEST(test_csum_roundtrip_and_flip);
+    RUN_TEST(test_csum_inode_low_only);
     RUN_TEST(test_csum_mkfs_image);
     TEST_SUMMARY();
 }

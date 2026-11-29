@@ -115,8 +115,19 @@ bool csum_inode_bitmap_verify(uint32_t fs_seed, const uint8_t *bitmap, size_t le
     return expected == stored;
 }
 
+#define EXT4_GOOD_OLD_INODE_SIZE 128u
+
+static bool inode_has_hi_csum(const struct ext4_inode *inode)
+{
+    size_t hi_end = offsetof(struct ext4_inode, i_checksum_hi) +
+                    sizeof(inode->i_checksum_hi);
+    uint16_t extra = le16(inode->i_extra_isize);
+
+    return (EXT4_GOOD_OLD_INODE_SIZE + (size_t)extra) >= hi_end;
+}
+
 static uint32_t csum_inode_compute(uint32_t fs_seed, uint32_t ino,
-                                   const struct ext4_inode *inode)
+                                   const struct ext4_inode *inode, bool has_hi)
 {
     struct ext4_inode tmp;
     uint32_t gen = le32(inode->i_generation);
@@ -124,27 +135,39 @@ static uint32_t csum_inode_compute(uint32_t fs_seed, uint32_t ino,
 
     tmp = *inode;
     tmp.i_checksum_lo = 0;
-    tmp.i_checksum_hi = 0;
+    if (has_hi) {
+        tmp.i_checksum_hi = 0;
+    }
     return crc32c(seed, &tmp, sizeof(tmp));
 }
 
 void csum_inode_set(uint32_t fs_seed, uint32_t ino, struct ext4_inode *inode)
 {
-    uint32_t crc = csum_inode_compute(fs_seed, ino, inode);
+    bool has_hi = inode_has_hi_csum(inode);
+    uint32_t crc = csum_inode_compute(fs_seed, ino, inode, has_hi);
     uint16_t lo = (uint16_t)(crc & 0xFFFFu);
     uint16_t hi = (uint16_t)((crc >> 16) & 0xFFFFu);
 
     set_le16(&inode->i_checksum_lo, lo);
-    set_le16(&inode->i_checksum_hi, hi);
+    if (has_hi) {
+        set_le16(&inode->i_checksum_hi, hi);
+    }
 }
 
 bool csum_inode_verify(uint32_t fs_seed, uint32_t ino, const struct ext4_inode *inode)
 {
-    uint32_t expected = csum_inode_compute(fs_seed, ino, inode);
+    bool has_hi = inode_has_hi_csum(inode);
+    uint32_t expected = csum_inode_compute(fs_seed, ino, inode, has_hi);
     uint32_t lo = (uint32_t)le16(inode->i_checksum_lo);
-    uint32_t hi = (uint32_t)le16(inode->i_checksum_hi);
-    uint32_t stored = lo | (hi << 16);
+    uint32_t hi = 0;
+    uint32_t stored = 0;
 
+    if (!has_hi) {
+        return (uint16_t)(expected & 0xFFFFu) == (uint16_t)lo;
+    }
+
+    hi = (uint32_t)le16(inode->i_checksum_hi);
+    stored = lo | (hi << 16);
     return expected == stored;
 }
 

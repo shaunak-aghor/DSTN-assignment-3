@@ -158,12 +158,12 @@ static void test_ext_debugfs_image(void)
     snprintf(cmd, sizeof(cmd), "cp tests/images/small.img %s", tmp_img);
     CHECK_EQ(system(cmd), 0);
 
-    /* Write a 6-block file and punch blocks 1 and 3 to verify sparse + depth-0 mapping. */
+    /* Write a 6-block non-zero file and punch blocks 1 and 3 to test sparse mapping. */
     snprintf(cmd, sizeof(cmd),
-             "dd if=/dev/zero bs=4096 count=6 status=none of=/tmp/test_ext_data.bin && "
+             "dd if=/dev/urandom bs=4096 count=6 status=none of=/tmp/test_ext_data.bin && "
              "debugfs -w -R 'write /tmp/test_ext_data.bin frag.bin' %s >/dev/null 2>&1 && "
-             "debugfs -w -R 'punch frag.bin 1 2' %s >/dev/null 2>&1 && "
-             "debugfs -w -R 'punch frag.bin 3 4' %s >/dev/null 2>&1",
+             "debugfs -w -R 'punch frag.bin 1 1' %s >/dev/null 2>&1 && "
+             "debugfs -w -R 'punch frag.bin 3 3' %s >/dev/null 2>&1",
              tmp_img, tmp_img, tmp_img);
     CHECK_EQ(system(cmd), 0);
     unlink("/tmp/test_ext_data.bin");
@@ -172,10 +172,21 @@ static void test_ext_debugfs_image(void)
     CHECK_EQ(bdev_open(&fs.dev, tmp_img, false), 0);
     CHECK_EQ(sb_load(&fs), 0);
     CHECK_EQ(gdt_load(&fs), 0);
-    CHECK_EQ(inode_read(&fs, EXT4_ROOT_INO, &root), 0);
-    CHECK_EQ(ext_map(&fs, EXT4_ROOT_INO, &root, 0u, &pblk, &len), 0);
+    /* frag.bin is the first regular file inode created after reserved inodes 1..11. */
+    CHECK_EQ(inode_read(&fs, EXT4_GOOD_OLD_FIRST_INO + 1u, &root), 0);
+    CHECK(inode_is_reg(&root));
+
+    /* Blocks 0, 2, 4, 5 are mapped; blocks 1 and 3 were punched (holes). */
+    CHECK_EQ(ext_map(&fs, EXT4_GOOD_OLD_FIRST_INO + 1u, &root, 0u, &pblk, &len), 0);
     CHECK(pblk != 0u);
-    CHECK_EQ(len, 1u);
+    CHECK_EQ(ext_map(&fs, EXT4_GOOD_OLD_FIRST_INO + 1u, &root, 1u, &pblk, &len), 0);
+    CHECK_EQ(pblk, (uint64_t)0u);
+    CHECK_EQ(ext_map(&fs, EXT4_GOOD_OLD_FIRST_INO + 1u, &root, 2u, &pblk, &len), 0);
+    CHECK(pblk != 0u);
+    CHECK_EQ(ext_map(&fs, EXT4_GOOD_OLD_FIRST_INO + 1u, &root, 3u, &pblk, &len), 0);
+    CHECK_EQ(pblk, (uint64_t)0u);
+    CHECK_EQ(ext_map(&fs, EXT4_GOOD_OLD_FIRST_INO + 1u, &root, 4u, &pblk, &len), 0);
+    CHECK(pblk != 0u);
 
     gdt_free(&fs);
     bdev_close(&fs.dev);
