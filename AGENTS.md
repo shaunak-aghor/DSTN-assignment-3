@@ -49,7 +49,7 @@ crash recovery).
 - On-disk structures are defined once, in `include/ext4_disk.h` and `include/jbd2_disk.h`, with
   fixed-width types (`uint32_t`, ...) and the field names of the ext4 documentation
   (`s_inodes_count`, `i_block`, `ee_len`, ...).
-- **Never read an on-disk integer directly.** Use the helpers in `include/endian.h`:
+- **Never read an on-disk integer directly.** Use the helpers in `include/byteorder.h`:
   `le16(x)`, `le32(x)`, `set_le32(&x, v)` for ext4, and `be32(x)` for the journal (JBD2 is big-endian).
 - Fields split into `_lo` and `_hi` are combined with helpers (`inode_size(ino)`,
   `sb_blocks_count(sb)`), never by hand at the call site.
