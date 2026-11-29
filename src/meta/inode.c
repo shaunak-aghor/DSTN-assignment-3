@@ -47,7 +47,7 @@ static int inode_locate(struct fs *fs, uint32_t ino, uint32_t *block, uint32_t *
 
     /* Computed in 64 bits; gdt_load checked that the table lies inside the file system. */
     block64 = (uint64_t)table_start + byte_offset / fs->block_size;
-    if (block64 >= sb_blocks_count(&fs->sb)) {
+    if (block64 >= sb_blocks_count(&fs->sb) || block64 > UINT32_MAX) {
         LOG_ERR("inode: table block %llu of inode %u is outside the file system",
                 (unsigned long long)block64, ino);
         return -EIO;

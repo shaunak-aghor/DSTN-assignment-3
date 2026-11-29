@@ -22,6 +22,11 @@ static bool gd_locations_ok(const struct fs *fs, const struct ext4_group_desc *g
     uint64_t itable_bytes = (uint64_t)le32(fs->sb.s_inodes_per_group) * fs->inode_size;
     uint64_t itable_blocks = itable_bytes / fs->block_size;
 
+    /* A partly used last block still belongs to the table: round up. */
+    if (itable_bytes % fs->block_size != 0u) {
+        itable_blocks = itable_blocks + 1u;
+    }
+
     if (block_bitmap == 0u || block_bitmap >= total) {
         return false;
     }

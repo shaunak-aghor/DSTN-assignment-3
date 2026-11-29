@@ -129,7 +129,7 @@ static void test_sb_validation_cases(void)
     bdev_close(&fs.dev);
     unlink(path);
 
-    /* A group count that does not fit in 32 bits is refused. */
+    /* A block count above 2^32 needs the 64bit feature, which is not supported. */
     build_valid_sb(&sb);
     set_le32(&sb.s_blocks_count_lo, 0u);
     set_le32(&sb.s_blocks_count_hi, 0x2000u);
