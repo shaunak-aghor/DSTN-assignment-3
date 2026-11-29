@@ -14,6 +14,8 @@
 # is never counted as a pass.
 
 set -euo pipefail
+# Keep "stop on error" inside $(...) too; bash turns it off there by default.
+shopt -s inherit_errexit
 
 BUILD=${BUILD:?BUILD must be set (make check sets it)}
 BASE_IMG=${BASE_IMG:?BASE_IMG must be set (make check sets it)}
@@ -53,10 +55,18 @@ cleanup() {
 trap cleanup EXIT
 
 # Copy the base image to a new file in the work directory and print its path.
+# Called as img=$(fresh_image); a failure returns 1, which stops the caller.
 fresh_image() {
     local img
-    img=$(mktemp "$WORK_DIR/image-XXXXXX.img")
-    cp "$BASE_IMG" "$img"
+
+    if ! img=$(mktemp "$WORK_DIR/image-XXXXXX.img"); then
+        echo "FAIL [$TEST_NAME]: mktemp failed" >&2
+        return 1
+    fi
+    if ! cp "$BASE_IMG" "$img"; then
+        echo "FAIL [$TEST_NAME]: cannot copy $BASE_IMG" >&2
+        return 1
+    fi
     echo "$img"
 }
 
@@ -113,7 +123,12 @@ assert_debugfs_cat() {
     local path=$2
     local expected_file=$3
 
-    debugfs -R "cat $path" "$img" 2>/dev/null >"$WORK_DIR/debugfs.out"
+    # debugfs prints nothing and exits 0 for a missing file, so check that it exists.
+    assert_debugfs_type "$img" "$path" regular
+
+    if ! debugfs -R "cat $path" "$img" 2>/dev/null >"$WORK_DIR/debugfs.out"; then
+        fail "debugfs cat $path failed"
+    fi
     if ! cmp -s "$WORK_DIR/debugfs.out" "$expected_file"; then
         fail "debugfs cat $path differs from $expected_file"
     fi
