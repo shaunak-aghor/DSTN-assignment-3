@@ -179,7 +179,7 @@ static int count_unmapped(struct fs *fs, uint32_t ino, const struct ext4_inode *
  */
 static int map_or_allocate(struct fs *fs, uint32_t ino, struct ext4_inode *inode,
                            uint32_t lblk, uint32_t last_lblk, uint64_t *pblk,
-                           uint32_t *fresh_from, uint32_t *fresh_until, uint64_t *fresh_start)
+                           uint32_t *fresh_from, uint64_t *fresh_until, uint64_t *fresh_start)
 {
     uint64_t goal = 0;
     uint64_t start = 0;
@@ -229,7 +229,8 @@ static int map_or_allocate(struct fs *fs, uint32_t ino, struct ext4_inode *inode
 
     *pblk = start;
     *fresh_from = lblk;
-    *fresh_until = lblk + got;
+    /* 64 bits: a run that ends at logical block 2^32 must not wrap to 0. */
+    *fresh_until = (uint64_t)lblk + got;
     *fresh_start = start;
     return 0;
 }
@@ -240,10 +241,10 @@ static int map_or_allocate(struct fs *fs, uint32_t ino, struct ext4_inode *inode
  * them with zeros, so the file never shows that data.
  */
 static void zero_unwritten_rest(struct fs *fs, uint64_t fresh_start, uint32_t fresh_from,
-                                uint32_t fresh_until, uint32_t first_unwritten)
+                                uint64_t fresh_until, uint64_t first_unwritten)
 {
     uint8_t *zeros = NULL;
-    uint32_t lblk = 0;
+    uint64_t lblk = 0;
 
     if (first_unwritten < fresh_from || first_unwritten >= fresh_until) {
         return;
@@ -273,7 +274,7 @@ ssize_t file_write(struct fs *fs, uint32_t ino, const void *buf, size_t size, ui
     uint64_t last_lblk = 0;
     uint64_t fresh_start = 0;
     uint32_t fresh_from = 0;
-    uint32_t fresh_until = 0;
+    uint64_t fresh_until = 0;
     size_t done = 0;
     int rc = 0;
 
@@ -340,20 +341,15 @@ ssize_t file_write(struct fs *fs, uint32_t ino, const void *buf, size_t size, ui
     }
     free(blk_buf);
 
+    /*
+     * A failed write keeps the new run mapped (an extent leaf on disk may already
+     * point to it), but its blocks that were not written are zeroed. With the
+     * journal, the operation's transaction is aborted anyway (fsops).
+     */
     if (rc < 0 && fresh_until > 0u) {
         uint64_t first_unwritten = (off + (uint64_t)done) / fs->block_size;
 
-        if (done == 0u) {
-            /* Nothing was written: give the whole new run back (it is not mapped on disk). */
-            int frc = bfree(fs, fresh_start, fresh_until - fresh_from);
-
-            if (frc < 0) {
-                LOG_ERR("file_write: new blocks stay allocated after an error: %d", frc);
-            }
-        } else {
-            zero_unwritten_rest(fs, fresh_start, fresh_from, fresh_until,
-                                (uint32_t)first_unwritten);
-        }
+        zero_unwritten_rest(fs, fresh_start, fresh_from, fresh_until, first_unwritten);
     }
 
     /* Record what was written, also after an error part-way (for example -ENOSPC). */
@@ -365,7 +361,8 @@ ssize_t file_write(struct fs *fs, uint32_t ino, const void *buf, size_t size, ui
         }
         touch_mtime_ctime(&inode);
     }
-    if (done > 0u || rc == 0) {
+    /* Write the inode also when a new run was mapped, so tree and bitmap agree. */
+    if (done > 0u || rc == 0 || fresh_until > 0u) {
         int wrc = inode_write(fs, ino, &inode);
 
         if (wrc < 0) {
