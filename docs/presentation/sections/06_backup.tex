@@ -1,0 +1,66 @@
+\section{2.2 Bitmap-Guided Backup}
+
+% =====================================================================
+\begin{frame}{Idea: copy only the blocks that the bitmaps mark as used}
+\centering
+\begin{tikzpicture}[b/.style={draw, minimum width=4.6mm, minimum height=6mm, inner sep=0pt, font=\tiny}]
+  \node[font=\scriptsize, anchor=east] at (-0.4,1.5) {block bitmap};
+  \foreach \v [count=\i from 0] in {1,1,1,1,1,1,0,0,1,1,1,0,0,0,0,0,1,0,0,0,0,0,0,0} {
+     \ifnum\v=1 \def\c{cBmp}\else\def\c{white}\fi
+     \node[b, fill=\c, font=\ttfamily\tiny] at (\i*0.48,1.5) {\v};
+  }
+  \node[font=\scriptsize, anchor=east] at (-0.4,0.6) {disk blocks};
+  \foreach \v/\c [count=\i from 0] in {1/cSB,1/cSB,1/cBmp,1/cBmp,1/cItab,1/cItab,0/white,0/white,1/cData,1/cData,1/cData,0/white,0/white,0/white,0/white,0/white,1/cData,0/white,0/white,0/white,0/white,0/white,0/white,0/white} {
+     \node[b, fill=\c] (d\i) at (\i*0.48,0.6) {};
+  }
+  \node[font=\scriptsize, anchor=east] at (-0.4,-0.8) {backup image};
+  \foreach \c [count=\i from 0] in {cSB,cSB,cBmp,cBmp,cItab,cItab,cData,cData,cData,cData} {
+     \node[b, fill=\c] (o\i) at (\i*0.48+2.5,-0.8) {};
+  }
+  \draw[->, black!50] (d0.south) -- (o0.north); \draw[->, black!50] (d5.south) -- (o5.north);
+  \draw[->, black!50] (d8.south) -- (o6.north); \draw[->, black!50] (d10.south) -- (o8.north);
+  \draw[->, black!50] (d16.south) -- (o9.north);
+  \node[font=\scriptsize, anchor=west] at (7.6,-0.8) {10 of 24 blocks copied};
+\end{tikzpicture}
+
+\vspace{3mm}
+\begin{itemize}\small
+  \item A raw copy (\fld{dd}) reads and stores every block, also the free ones.
+  \item The block bitmaps already say which blocks hold live data or metadata. Free blocks contain nothing
+        reachable, so they need not be saved.
+  \item Backup size and time are proportional to the \textbf{used} space, not to the device size.
+  \item The restored image is \textbf{functionally identical}: every file, directory and metadata block is the same;
+        only the contents of free blocks (unreachable) become zeros.
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Taking a backup}
+\small
+\begin{enumerate}
+  \item For each group, get its block bitmap. If the group has the \fld{BLOCK\_UNINIT} flag, the bitmap is not
+        on disk: compute it (only the group's own metadata is in use).
+  \item Scan the bits. Each 1 bit at position $i$ means block $\mathit{first\_block}(g) + i$ is in use.
+  \item Merge consecutive used blocks into \textbf{runs} $(\mathit{start}, \mathit{length})$, so the list stays short.
+  \item Write the backup file: a header (block size, block count, file system UUID), the list of runs, the contents
+        of the blocks of each run in order, and a checksum of the whole file.
+\end{enumerate}
+\vspace{3mm}
+\textbf{Precondition:} the bitmaps must match the inodes. We take the backup only when the file system
+is unmounted, or after a checkpoint with an empty journal. Otherwise a block can be in use in a committed
+transaction but not yet marked in the on-disk bitmap.
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Restoring a backup}
+\small
+\begin{enumerate}
+  \item Verify the checksum of the backup file. If it is wrong, stop: the backup is damaged.
+  \item Create a new image of $\fld{s\_blocks\_count} \times B$ bytes, filled with zeros.
+  \item For each run in the list, write its blocks back to the \textbf{same block numbers} they had.
+  \item Open the result as ext4 and check that its superblock UUID equals the UUID in the backup header.
+\end{enumerate}
+\vspace{3mm}
+The restored image has every allocated block exactly as before. Only the free blocks differ: they are zeros.
+\end{frame}
+

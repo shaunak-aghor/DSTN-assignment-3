@@ -1,0 +1,424 @@
+\section{1.4 Directories and Path Resolution}
+
+% =====================================================================
+\begin{frame}{A directory is a file of name $\to$ inode records}
+\centering
+\begin{tikzpicture}
+  \node[box, fill=cItab, text width=3.0cm] (di) at (0,0) {\textbf{inode 2} (root)\\\fld{i\_mode} $=$ \hex{41ED} (dir)\\\fld{i\_size} $= 4096$\\extent $(0, 1, 9000)$};
+  \node[font=\scriptsize, anchor=south] at (6.8,0.9) {block 9000 (directory data)};
+  \strip[font=\tiny]{2.8}{-0.35}{0.75}{1.0/{2\\``\fld{.}''}/cDir, 1.0/{2\\``\fld{..}''}/cDir, 1.6/{11\\\fld{lost+found}}/cDir, 1.3/{13\\\fld{docs}}/cDir, 1.5/{1514\\\fld{hello.txt}}/cDir, 1.6/{free space}/white}
+  \draw[ptr] (di.east) -- (2.8,0.02);
+  \node[box, fill=cItab!50] (i13) at (6.4,-1.7) {inode 13 (dir \fld{docs})};
+  \node[box, fill=cItab!50] (i1514) at (9.4,-1.7) {inode 1514 (file)};
+  \draw[ptr] (7.05,-0.35) -- (i13.north);
+  \draw[ptr] (8.45,-0.35) -- (i1514.north);
+\end{tikzpicture}
+
+\vspace{3mm}
+\begin{itemize}\small
+  \item A directory inode has type \hex{4000}. Its data blocks are mapped by extents, exactly like a regular file.
+  \item Each data block is an independent list of entries. An entry never crosses a block boundary.
+  \item An entry stores only a \textbf{name} and an \textbf{inode number}. All other attributes are in the inode.
+  \item ``\fld{.}'' and ``\fld{..}'' are normal entries on disk. In the root, ``\fld{..}'' points to inode 2 itself.
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{The directory entry: \fld{ext4\_dir\_entry\_2}}
+\centering
+\begin{tikzpicture}
+  \strip{0}{0}{1.0}{3.0/{\fld{inode}\\4 B\\0 = unused entry}/cDir, 2.4/{\fld{rec\_len}\\2 B\\distance to next}/cDir, 2.0/{\fld{name\_len}\\1 B}/cDir, 2.0/{\fld{file\_type}\\1 B}/cDir, 4.0/{\fld{name}\\\fld{name\_len} bytes\\not NUL-terminated}/cExt}
+  \foreach \x/\o in {0/0,3.0/4,5.4/6,7.4/7,9.4/8} \node[font=\tiny, text=black!60] at (\x+0.15,1.2) {\o};
+\end{tikzpicture}
+
+\vspace{3mm}
+\raggedright\small
+\textbf{Size rules}
+\begin{itemize}
+  \item Space needed by a name of $n$ bytes:
+        \[ \mathit{needed}(n) = (8 + n + 3)\ \&\ \sim 3 \]
+        (8-byte header $+$ name, rounded up to a multiple of 4).
+  \item $\fld{rec\_len} \ge \mathit{needed}(\fld{name\_len})$, and a multiple of 4.
+  \item The \fld{rec\_len} values of a block add up to exactly $B$.
+  \item $1 \le n \le 255$.
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Example:}
+\centering
+\begin{tikzpicture}
+  \strip[font=\tiny]{0}{0}{0.85}{0.9/{``.''\\rec 12}/cDir, 0.9/{``..''\\rec 12}/cDir, 1.6/{lost+found\\rec 20}/cDir, 1.3/{big.bin\\rec 16}/cDir, 0.9/{docs\\rec 12}/cDir, 1.6/{hello.txt\\rec 20}/cDir, 1.0/{link\\(12)}/cDir, 4.6/{slack of ``link''\\(free: 3980 B)}/white, 0.9/{tail\\12}/cBad!25}
+  \draw[decorate,decoration={brace,amplitude=4pt}] (9.4,0.9) -- (13.7,0.9) node[midway,above=4pt,font=\scriptsize]{\fld{rec\_len} of ``link'' $= 3992$};
+  \node[font=\tiny, text=black!60] at (0,-0.2) {0};
+  \node[font=\tiny, text=black!60] at (8.2,-0.2) {92};
+  \node[font=\tiny, text=black!60] at (12.8,-0.2) {4084};
+  \node[font=\tiny, text=black!60] at (13.7,-0.2) {4096};
+\end{tikzpicture}
+
+\vspace{2mm}
+\scriptsize
+\begin{tabular}{@{}rrrrll@{}}
+\toprule
+Offset & \fld{inode} & \fld{rec\_len} & \fld{name\_len} & \fld{file\_type} & name \\
+\midrule
+0 & 2 & 12 & 1 & 2 (dir) & \fld{.} \\
+12 & 2 & 12 & 2 & 2 (dir) & \fld{..} \\
+24 & 11 & 20 & 10 & 2 (dir) & \fld{lost+found} \\
+44 & 12 & 16 & 7 & 1 (file) & \fld{big.bin} \\
+60 & 13 & 12 & 4 & 2 (dir) & \fld{docs} \\
+72 & 1514 & 20 & 9 & 1 (file) & \fld{hello.txt} \\
+92 & 1515 & 3992 & 4 & 7 (link) & \fld{link} \\
+4084 & 0 & 12 & 0 & \hex{DE} & checksum tail (only with \fld{metadata\_csum}) \\
+\bottomrule
+\end{tabular}
+
+\vspace{1mm}
+\small
+Check: $92 + 3992 = 4084$ and $4084 + 12 = 4096$.
+\end{frame}
+
+% =====================================================================
+\begin{frame}[fragile]{Searching a directory}
+\begin{columns}[T]
+\begin{column}{0.55\textwidth}
+\begin{lstlisting}
+// returns (inode number, block, offset) or -ENOENT
+function dir_find(dir_ino, name):
+    dir <- read_inode(dir_ino)
+    if dir is not a directory: return -ENOTDIR
+    nblocks <- dir.size div B
+    for L <- 0 to nblocks - 1:
+        blk <- bmap(dir, L)
+        buf <- read_block(blk)
+        off <- 0
+        while off < B:
+            de <- entry at buf[off]
+            if de.rec_len < 8 or off + de.rec_len > B:
+                error("corrupt directory")   // stop
+            if de.inode != 0 and
+               de.name_len = len(name) and
+               de.name = name:
+                return (de.inode, blk, off)
+            off <- off + de.rec_len
+    return -ENOENT
+\end{lstlisting}
+\end{column}
+\begin{column}{0.42\textwidth}
+\small
+\begin{itemize}
+  \item Linear scan: cost is proportional to the size of the directory.
+  \item Entries with \fld{inode} $= 0$ are unused and skipped.
+  \item The \fld{rec\_len} check stops an infinite loop on a corrupt block (\fld{rec\_len} $= 0$).
+  \item The same loop, without the name test, implements \fld{readdir} (\fld{ls}).
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Inserting an entry: split the slack of an existing entry}
+\centering
+\begin{tikzpicture}
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,2.55) {Before: insert ``\fld{newname}'' ($n = 7$, needed $= (8+7+3)\ \&\ \sim 3 = 16$)};
+  \strip[font=\tiny]{0}{1.6}{0.75}{1.1/{.\\12}/cDir, 1.1/{..\\12}/cDir, 1.1/{foo\\12}/cDir, 1.3/{bar\\needs 12}/cDir, 8.6/{slack of ``bar'': \fld{rec\_len} $= 4060$, free $= 4048$}/white}
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,1.2) {After:};
+  \strip[font=\tiny]{0}{0.25}{0.75}{1.1/{.\\12}/cDir, 1.1/{..\\12}/cDir, 1.1/{foo\\12}/cDir, 1.3/{bar\\\textbf{rec 12}}/cDir, 1.6/{newname\\16 used}/cBad!30, 7.0/{slack of ``newname'': \fld{rec\_len} $= 4048$}/white}
+  \draw[decorate,decoration={brace,amplitude=4pt,mirror}] (4.6,0.2) -- (13.2,0.2) node[midway,below=4pt,font=\scriptsize]{$4048 = 4060 - 12$};
+\end{tikzpicture}
+
+\vspace{4mm}
+\small
+\begin{enumerate}
+  \item Look in each block for an entry $e$ with $e.\fld{rec\_len} - \mathit{needed}(e.\fld{name\_len}) \ge \mathit{needed}(n)$,
+        or an unused entry ($\fld{inode} = 0$) with $\fld{rec\_len} \ge \mathit{needed}(n)$.
+  \item Shrink $e$ to its needed size. The new entry starts right after it and takes the rest of the old \fld{rec\_len}.
+  \item If no block has space: append a new block to the directory (\fld{alloc\_blocks} $+$ \fld{extent\_insert});
+        the new entry gets $\fld{rec\_len} = B$. Directory \fld{i\_size} grows by $B$.
+\end{enumerate}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[fragile]{Insertion in pseudocode}
+\begin{columns}[T]
+\begin{column}{0.58\textwidth}
+\begin{lstlisting}
+function dir_add(dir_ino, name, ino, ftype):
+    if dir_find(dir_ino, name) succeeds: return -EEXIST
+    need <- needed(len(name))
+    dir  <- read_inode(dir_ino)
+    for L <- 0 to dir.size div B - 1:
+        blk <- bmap(dir, L);  buf <- read_block(blk)
+        for each entry e at offset off in buf:
+            if e.inode = 0 and e.rec_len >= need:
+                write (ino, e.rec_len, name, ftype) at off
+                write_block(blk, buf);  return 0
+            used <- needed(e.name_len)
+            if e.rec_len - used >= need:
+                new_off <- off + used
+                write (ino, e.rec_len - used, name, ftype)
+                      at new_off
+                e.rec_len <- used
+                write_block(blk, buf);  return 0
+    // no space: add one block to the directory
+    (blk, _) <- alloc_blocks(goal(dir, L_new), 1)
+    extent_insert(dir, (dir.size div B, 1, blk))
+    buf <- zero block
+    write (ino, B, name, ftype) at 0
+    write_block(blk, buf)
+    dir.size <- dir.size + B;   dir.blocks += B/512
+    dir.mtime <- dir.ctime <- now();  write_inode(dir_ino, dir)
+\end{lstlisting}
+\end{column}
+\begin{column}{0.39\textwidth}
+\small
+\begin{enumerate}
+  \item Look in each block for an entry $e$ with $e.\fld{rec\_len} - \mathit{needed}(e.\fld{name\_len}) \ge \mathit{needed}(n)$,
+        or an unused entry ($\fld{inode} = 0$) with $\fld{rec\_len} \ge \mathit{needed}(n)$.
+  \item Shrink $e$ to its needed size. The new entry starts right after it and takes the rest of the old \fld{rec\_len}.
+  \item If no block has space: append a new block to the directory (\fld{alloc\_blocks} $+$ \fld{extent\_insert});
+        the new entry gets $\fld{rec\_len} = B$. Directory \fld{i\_size} grows by $B$.
+\end{enumerate}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Removing an entry: coalesce with the previous entry}
+\centering
+\begin{tikzpicture}
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,3.3) {Case 1: remove ``\fld{foo}'' (not the first entry of the block)};
+  \strip[font=\tiny]{0}{2.4}{0.7}{1.1/{.\\12}/cDir, 1.1/{..\\12}/cDir, 1.6/{prev ``bar''\\rec 12}/cDir, 1.6/{``foo''\\rec 16}/cBad!30, 1.6/{``baz''\\rec 4044}/cDir, 5.6/{slack}/white}
+  \strip[font=\tiny]{0}{1.45}{0.7}{1.1/{.\\12}/cDir, 1.1/{..\\12}/cDir, 3.2/{``bar'': rec $12 + 16 = \mathbf{28}$\\(``foo'' is now slack)}/cDir, 1.6/{``baz''\\rec 4044}/cDir, 5.6/{slack}/white}
+  \draw[->, thick] (4.6,2.38) -- (4.6,2.17);
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,0.95) {Case 2: remove the first entry of a block (it has no previous entry)};
+  \strip[font=\tiny]{0}{0.05}{0.7}{2.2/{\fld{inode} $\leftarrow$ \textbf{0}\\rec\_len kept}/cBad!30, 1.6/{next entry}/cDir, 1.6/{\dots}/cDir, 7.4/{slack}/white}
+\end{tikzpicture}
+
+\vspace{3mm}
+\small
+\begin{itemize}
+  \item The bytes of the removed entry are not erased; they become free space of the previous entry.
+  \item Directories are never compacted, and their blocks are not freed by a removal.
+  \item The insert algorithm of the previous slide re-uses both kinds of free space.
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[fragile]{Removal in pseudocode}
+\begin{columns}[T]
+\begin{column}{0.55\textwidth}
+\begin{lstlisting}
+function dir_remove(dir_ino, name):
+    (ino, blk, off) <- dir_find(dir_ino, name)
+    buf <- read_block(blk)
+    prev <- entry before off in buf, or none
+    if prev = none:
+        entry(buf, off).inode <- 0
+    else:
+        prev.rec_len <- prev.rec_len
+                        + entry(buf, off).rec_len
+    write_block(blk, buf)
+    update parent mtime, ctime
+    return ino
+\end{lstlisting}
+\end{column}
+\begin{column}{0.42\textwidth}
+\small
+\begin{itemize}
+  \item \fld{dir\_find} gives the block and the offset of the entry.
+  \item To find \fld{prev}, walk the block from offset 0 with \fld{rec\_len} until the next entry is at \fld{off}.
+  \item The returned inode number lets the caller decrement the link count (\fld{unlink}).
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Path resolution (\fld{namei}): walking \fld{/docs/notes/a.txt}}
+\centering
+\begin{tikzpicture}[font=\scriptsize, node distance=4mm]
+  \node[box, fill=cItab] (r) at (0,0) {inode 2\\(root)};
+  \node[box, fill=cDir, right=6mm of r, text width=2.2cm] (rd) {dir block of 2:\\\fld{docs} $\to$ 13};
+  \node[box, fill=cItab, right=6mm of rd] (d) {inode 13\\(dir)};
+  \node[box, fill=cDir, right=6mm of d, text width=2.2cm] (dd) {dir block of 13:\\\fld{notes} $\to$ 40};
+  \node[box, fill=cItab, right=6mm of dd] (n) {inode 40\\(dir)};
+  \node[box, fill=cDir, below=8mm of n, text width=2.2cm] (nd) {dir block of 40:\\\fld{a.txt} $\to$ 57};
+  \node[box, fill=cItab, left=6mm of nd] (a) {inode 57\\(file)};
+  \draw[ptr] (r) -- (rd); \draw[ptr] (rd) -- (d); \draw[ptr] (d) -- (dd); \draw[ptr] (dd) -- (n);
+  \draw[ptr] (n) -- (nd); \draw[ptr] (nd) -- (a);
+  \node[note, below=8mm of r, text width=6.4cm, anchor=north west] at ($(r.south west)+(0,-0.2)$)
+    {For each component: (1) read the inode; (2) check that it is a directory and has search (\fld{x})
+     permission; (3) \fld{dir\_find} the component name; (4) continue with the found inode.};
+\end{tikzpicture}
+
+\vspace{3mm}
+\small
+\begin{itemize}
+  \item 3 components $\Rightarrow$ 3 directory searches and 4 inode reads.
+  \item An absolute path starts at inode 2; a relative path starts at the current directory.
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[fragile]{\fld{namei} in pseudocode, with symbolic links}
+\begin{columns}[T]
+\begin{column}{0.58\textwidth}
+\begin{lstlisting}
+function namei(path, start, follow_last, depth = 0):
+    if depth > 40: return -ELOOP          // link loop
+    cur <- (path starts with "/") ? 2 : start
+    parts <- split(path, "/") without empty parts
+    for i <- 0 to len(parts) - 1:
+        dir <- read_inode(cur)
+        if dir is not a directory: return -ENOTDIR
+        if not may_search(dir): return -EACCES
+        (next, _, _) <- dir_find(cur, parts[i])
+        if next = -ENOENT: return -ENOENT
+        node <- read_inode(next)
+        last <- (i = len(parts) - 1)
+        if node is a symlink and (not last or follow_last):
+            target <- readlink(next)
+            rest   <- join(parts[i+1 ..], "/")
+            // relative target: resolve from cur
+            next <- namei(target + "/" + rest, cur,
+                          follow_last, depth + 1)
+            return next
+        cur <- next
+    return cur
+\end{lstlisting}
+\end{column}
+\begin{column}{0.39\textwidth}
+\small
+\begin{itemize}
+  \item A symbolic link in the middle of a path is always followed.
+  \item The last component is followed for \fld{open}, \fld{stat}, \fld{cat}, but not for
+        \fld{lstat}, \fld{unlink}, \fld{readlink}.
+  \item An absolute target restarts at inode 2; a relative target is resolved from the directory
+        that contains the link.
+  \item The limit of 40 nested links (the Linux value) stops loops such as
+        \fld{a} $\to$ \fld{b}, \fld{b} $\to$ \fld{a}.
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Hard links and the link count}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\centering
+\begin{tikzpicture}[font=\scriptsize]
+  \node[box, fill=cDir, text width=2.4cm] (e1) at (0,1.2) {dir \fld{/docs}:\\\fld{report.txt} $\to$ 57};
+  \node[box, fill=cDir, text width=2.4cm] (e2) at (0,-0.2) {dir \fld{/}:\\\fld{latest} $\to$ 57};
+  \node[box, fill=cItab, text width=2.2cm] (i) at (3.6,0.5) {inode 57\\\fld{i\_links\_count} $= 2$\\data blocks};
+  \draw[ptr] (e1.east) -- (i); \draw[ptr] (e2.east) -- (i);
+  \node[box, fill=cItab!50, text width=4.6cm, align=left] at (1.8,-1.7) {Directory link count $= 2 +$ subdirectories:\\
+     1 from its entry in the parent,\\ 1 from its own ``\fld{.}'',\\ 1 from ``\fld{..}'' of each child directory.};
+\end{tikzpicture}
+\end{column}
+\begin{column}{0.47\textwidth}
+\small
+\begin{itemize}
+  \item A hard link is a second directory entry with the same inode number. Both names are equal; there is no ``original''.
+  \item \fld{link}: add an entry, increment \fld{i\_links\_count}, update \fld{ctime}.
+  \item \fld{unlink}: remove an entry, decrement the count. When it reaches 0, the inode and its blocks are freed.
+  \item Hard links to directories are not allowed (they would create cycles).
+  \item Hard links cannot cross file systems (an inode number is local).
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[fragile]{\fld{link} and \fld{unlink} in pseudocode}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\begin{lstlisting}
+function link(existing, new_path):
+    ino <- namei(existing, follow_last = false)
+    if inode(ino) is a directory: return -EPERM
+    (parent, name) <- split_last(new_path)
+    dir_add(parent, name, ino, type(ino))
+    inode(ino).links <- inode(ino).links + 1
+    inode(ino).ctime <- now()
+\end{lstlisting}
+\end{column}
+\begin{column}{0.48\textwidth}
+\begin{lstlisting}
+function unlink(path):
+    (parent, name) <- split_last(path)
+    ino <- dir_remove(parent, name)
+    inode(ino).links <- inode(ino).links - 1
+    if inode(ino).links = 0:
+        release_inode(ino)
+\end{lstlisting}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Symbolic links: fast and slow}
+\centering
+\begin{tikzpicture}
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,3.1) {Fast symlink: target shorter than 60 bytes $\Rightarrow$ stored in \fld{i\_block}};
+  \node[box, fill=cItab, text width=2.6cm] at (1.2,2.05) {inode 1515\\\fld{i\_mode} $=$ \hex{A1FF}\\\fld{i\_flags} $= 0$\\\fld{i\_size} $= 9$};
+  \strip[font=\tiny]{3.0}{1.75}{0.65}{2.8/{\fld{"hello.txt"} (9 bytes)}/cExt, 5.6/{unused (51 bytes)}/white}
+  \node[font=\tiny, anchor=north west] at (3.0,1.7) {\fld{i\_block} (60 bytes) holds the target text; no data block; \fld{i\_blocks} $= 0$};
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,0.85) {Slow symlink: target of 60 bytes or more $\Rightarrow$ stored in a data block};
+  \node[box, fill=cItab, text width=2.6cm] (sl) at (1.2,-0.2) {inode 1600\\\fld{i\_mode} $=$ \hex{A1FF}\\\fld{i\_flags} $=$ EXTENTS\\\fld{i\_size} $= 87$};
+  \strip[font=\tiny]{3.0}{-0.5}{0.65}{2.2/{header}/cExt, 2.4/{$(0,\ 1,\ 7000)$}/cDir, 3.8/{}/white}
+  \node[draw, fill=cData, font=\tiny, text width=4.4cm, align=center, minimum height=0.65cm] (db) at (9.0,-1.4) {block 7000: \fld{"/very/long/target/\dots"} (87 bytes)};
+  \draw[ptr] (6.4,-0.5) -- (db.north west);
+\end{tikzpicture}
+
+\vspace{2mm}
+\small
+\begin{itemize}
+  \item The target is not NUL-terminated. Its length is \fld{i\_size}.
+  \item \textbf{Test the flags, not only the size:} if EXTENTS is set, the link is slow; if no flag is set and
+        $\fld{i\_size} < 60$, it is fast.
+  \item The target is only a string, resolved at use: it may name a missing file or another file system.
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[fragile]{\fld{symlink} and \fld{readlink} in pseudocode}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\begin{lstlisting}
+function symlink(target, link_path):
+    (parent, name) <- split_last(link_path)
+    ino <- alloc_inode(parent, is_dir = false)
+    inode <- new inode: mode = 0xA000 | 0777,
+             links = 1, size = len(target)
+    if len(target) < 60:              // fast
+        inode.flags <- 0
+        inode.i_block <- target, zero padded
+        inode.blocks <- 0
+    else:                             // slow
+        inode.flags <- EXTENTS
+        (blk, _) <- alloc_blocks(goal_for(ino), 1)
+        write_block(blk, target, zero padded)
+        inode.i_block <- extent root (0, 1, blk)
+        inode.blocks <- B / 512
+    write_inode(ino, inode)
+    dir_add(parent, name, ino, SYMLINK)
+\end{lstlisting}
+\end{column}
+\begin{column}{0.47\textwidth}
+\begin{lstlisting}
+function readlink(ino):
+    inode <- read_inode(ino)
+    if inode.mode and 0xF000 != 0xA000:
+        return -EINVAL
+    n <- inode.size
+    if inode.flags has EXTENTS:       // slow
+        return file_read(ino, 0, n)
+    else:                             // fast
+        return inode.i_block[0 .. n-1]
+\end{lstlisting}
+\end{column}
+\end{columns}
+\end{frame}
+

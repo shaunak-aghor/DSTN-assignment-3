@@ -1,0 +1,104 @@
+\section{2.5 Crash Recovery}
+
+% =====================================================================
+\begin{frame}{Mount sequence}
+\centering
+\begin{tikzpicture}[font=\scriptsize, node distance=4mm,
+   st/.style={box, text width=9.6cm, minimum height=7mm, align=left}]
+  \node[st, fill=cSB] (a) {\textbf{1. Superblock.} Read and validate byte 1024; if invalid, restore from a backup group (2.1).};
+  \node[st, fill=cSB!60, below=of a] (b) {\textbf{2. Group descriptors.} Load the GDT; verify descriptor checksums.};
+  \node[st, fill=cJnl, below=of b] (c) {\textbf{3. Journal recovery.} If the journal superblock has $\fld{s\_start} \ne 0$: scan, collect revokes, replay (this section).};
+  \node[st, fill=cItab!60, below=of c] (d) {\textbf{4. Orphan cleanup.} Walk the list from \fld{s\_last\_orphan}; finish each pending delete or truncate.};
+  \node[st, fill=cDir!60, below=of d] (e) {\textbf{5. Ready.} Set the \fld{recover} incompat flag (\hex{4}) while mounted; clear it at clean unmount.};
+  \foreach \u/\v in {a/b,b/c,c/d,d/e} \draw[ptr] (\u) -- (\v);
+\end{tikzpicture}
+
+\vspace{3mm}
+\small
+Recovery must run \textbf{before} any other access: until the replay, the home locations can hold old metadata that is
+inconsistent with the rest of the file system. The order of steps 3 and 4 matters: the orphan list itself is metadata
+that the journal may update.
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Recovery reads the log three times}
+\centering
+\begin{tikzpicture}[font=\scriptsize, node distance=8mm]
+  \node[box, fill=cJnl, text width=3.6cm, minimum height=2.1cm] (s) {\textbf{PASS\_SCAN}\\[1mm] Start at \fld{s\_start}, expect seq.\ \fld{s\_sequence}. Follow descriptors; each valid commit with the expected seq.\ completes a transaction. Stop at the first invalid block.\\[1mm]\textbf{Result:} last complete transaction $T_{end}$.};
+  \node[box, fill=cBmp, text width=3.6cm, minimum height=2.1cm, right=of s] (r) {\textbf{PASS\_REVOKE}\\[1mm] Read the revoke blocks of the complete transactions.\\[1mm]\textbf{Result:} table\\block $\to$ highest seq.\ that revoked it.};
+  \node[box, fill=cSB, text width=3.6cm, minimum height=2.1cm, right=of r] (p) {\textbf{PASS\_REPLAY}\\[1mm] For each tag of each complete transaction, in log order: skip if revoked by this or a later transaction; else write the copy to its home block.\\[1mm]Then set \fld{s\_start} $= 0$.};
+  \draw[ptr] (s) -- (r); \draw[ptr] (r) -- (p);
+\end{tikzpicture}
+
+\vspace{4mm}
+\begin{itemize}\small
+  \item Transactions are replayed in sequence order, so a later copy of a block overwrites an earlier one: the newest version wins.
+  \item An incomplete last transaction (no valid commit) is simply not replayed. Its home blocks were never written, because of the commit rule.
+  \item Replay is idempotent: a crash during recovery is followed by the same recovery again.
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Crash scenarios for one transaction}
+\centering
+\begin{tikzpicture}[font=\scriptsize]
+  \draw[->, thick] (0,0) -- (13.5,0);
+  \foreach \x/\l/\c in {0.1/{data\\home}/cData, 1.9/{descriptor\\+ copies}/cJnl, 3.7/{flush}/white, 5.5/{commit\\block}/cBad!40, 7.3/{flush}/white, 9.1/{home\\writes}/cSB, 10.9/{JSB:\\\fld{s\_start} $=0$}/cSB!50} {
+     \node[box, fill=\c, anchor=south west, text width=1.3cm, minimum height=0.9cm] at (\x,0.15) {\l};
+  }
+  \foreach \x/\c/\t in {1.75/A/, 5.4/B/, 8.95/C/, 10.75/D/, 12.6/E/} {
+     \draw[cBad, thick] (\x,-0.15) -- (\x,1.25);
+     \node[circle, fill=cBad, text=white, font=\tiny\bfseries, inner sep=1pt] at (\x,-0.4) {\c};
+  }
+\end{tikzpicture}
+
+\vspace{3mm}
+\scriptsize
+\begin{tabularx}{\textwidth}{@{}clX@{}}
+\toprule
+Crash at & On disk & Result after recovery \\
+\midrule
+A & new data in free blocks only & operation did not happen; data blocks still free in the bitmap (no leak) \\
+B & descriptor and copies, no commit & scan finds no commit $\Rightarrow$ ignored; operation did not happen \\
+C & complete transaction in log & replayed $\Rightarrow$ operation complete \\
+D & complete transaction, homes partly written & replayed again (idempotent) $\Rightarrow$ complete \\
+E & homes written, log empty & nothing to do \\
+\bottomrule
+\end{tabularx}
+
+\vspace{2mm}
+\normalsize
+In every case the file system is consistent, and the operation is either fully present or fully absent.
+The caller saw success only in cases C, D, E.
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Orphan inodes}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\small
+\textbf{Two cases}
+\begin{itemize}
+  \item \textbf{Unlink of an open file.} The last name is removed, but a process still reads the file.
+        The inode and its blocks must stay until the file is closed.
+  \item \textbf{Truncate of a large file.} Freeing many blocks needs more journal space than one transaction may use,
+        so the truncate is split into several transactions.
+\end{itemize}
+After a crash in between: a \textbf{leaked} inode (case 1) or a \textbf{half-truncated} file (case 2).\\[2mm]
+\textbf{Fix:} put the inode on the \textbf{orphan list} in the first transaction, remove it in the last one.
+\end{column}
+\begin{column}{0.47\textwidth}
+\centering
+\begin{tikzpicture}[font=\scriptsize, node distance=6mm]
+  \node[box, fill=cSB, text width=2.8cm] (sb) {superblock\\\fld{s\_last\_orphan} $= 15$};
+  \node[box, fill=cItab, text width=2.8cm, below=of sb] (i15) {inode 15\\\fld{i\_links\_count} $= 0$\\\fld{i\_dtime} $= 23$ (next)};
+  \node[box, fill=cItab, text width=2.8cm, below=of i15] (i23) {inode 23\\\fld{i\_links\_count} $= 1$\\\fld{i\_size} $= 4096$\\\fld{i\_dtime} $= 0$ (end)};
+  \draw[ptr] (sb) -- (i15); \draw[ptr] (i15) -- (i23);
+  \node[note, right=2mm of i15, text width=2.0cm] {unlinked while open $\Rightarrow$ delete};
+  \node[note, right=2mm of i23, text width=2.0cm] {truncate not finished $\Rightarrow$ cut to \fld{i\_size}};
+\end{tikzpicture}\\[1mm]
+\scriptsize The list is linked through \fld{i\_dtime}: this field is unused while the inode is still alive.
+\end{column}
+\end{columns}
+\end{frame}
+

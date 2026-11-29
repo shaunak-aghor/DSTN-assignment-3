@@ -1,0 +1,108 @@
+\section{2.4 Checkpointing}
+
+% =====================================================================
+\begin{frame}{The life of a metadata block}
+\centering
+\begin{tikzpicture}[font=\scriptsize, node distance=19mm]
+  \node[box, fill=cDir!50, text width=2.7cm, minimum height=1.3cm] (r) {\textbf{in the running transaction}\\changed in memory\\(\fld{tx.blocks})};
+  \node[box, fill=cJnl, text width=2.7cm, minimum height=1.3cm, right=of r] (c) {\textbf{committed}\\copy in the journal;\\home block still old\\(\fld{checkpoint\_list})};
+  \node[box, fill=cSB, text width=2.7cm, minimum height=1.3cm, right=of c] (h) {\textbf{checkpointed}\\home block written;\\journal space free};
+  \draw[ptr] (r) -- node[above, font=\tiny]{\fld{tx\_commit}} (c);
+  \draw[ptr] (c) -- node[above, font=\tiny]{checkpoint} (h);
+  \node[note, below=3mm of r, text width=2.9cm] {lost in a crash $\Rightarrow$ operation did not happen};
+  \node[note, below=3mm of c, text width=2.9cm] {survives a crash: recovery replays it};
+  \node[note, below=3mm of h, text width=2.9cm] {on disk in its final place};
+\end{tikzpicture}
+
+\vspace{5mm}
+\begin{itemize}\small
+  \item Checkpointing \textbf{writes committed metadata to its home location} and then \textbf{frees the journal space}
+        that held it, by moving the log tail (\fld{s\_start}, \fld{s\_sequence}) forward.
+  \item Until the checkpoint, the newest version of the block is in memory (\fld{checkpoint\_list}) and in the journal;
+        reads must use the memory copy (\fld{read\_meta}, previous section).
+  \item Without checkpointing, the circular log fills and no new transaction can commit.
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Checkpoint: before and after}
+\centering
+\begin{tikzpicture}
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,2.55) {Before};
+  \strip[font=\tiny]{0}{1.6}{0.75}{1.0/{JSB}/cSB, 1.0/{D 41}/cJnl, 1.6/{3 copies}/cJnl!50, 1.0/{C 41}/cBad!40, 1.0/{D 42}/cJnl, 1.2/{2 copies}/cJnl!50, 1.0/{C 42}/cBad!40, 5.0/{free}/white}
+  \draw[ptr] (1.5,1.15) node[below, font=\tiny]{\fld{s\_start}, seq 41} -- (1.5,1.6);
+  \draw[ptr] (7.8,1.15) node[below, font=\tiny]{head} -- (7.8,1.6);
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,0.55) {After checkpointing T41 and T42: home blocks written, log empty};
+  \strip[font=\tiny]{0}{-0.4}{0.75}{1.0/{JSB}/cSB, 1.0/{}/white, 1.6/{}/white, 1.0/{}/white, 1.0/{}/white, 1.2/{}/white, 1.0/{}/white, 5.0/{free}/white}
+  \node[font=\tiny, anchor=west] at (8.0,-0.03) {\fld{s\_start} $= 0$ (empty), \fld{s\_sequence} $= 43$};
+\end{tikzpicture}
+
+\vspace{4mm}
+\small
+\begin{itemize}
+  \item Old log blocks are not erased. They are invalid because they are before the tail, and their sequence
+        numbers are older than \fld{s\_sequence}; recovery never reads them.
+  \item A partial checkpoint is also possible: write home only T41's blocks, then set \fld{s\_start} to the
+        descriptor of T42 and \fld{s\_sequence} $= 42$.
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[fragile]{Checkpoint in pseudocode}
+\begin{columns}[T]
+\begin{column}{0.54\textwidth}
+\begin{lstlisting}
+function checkpoint():
+    if checkpoint_list is empty: return
+    for each (home, buf) in checkpoint_list:
+        write_block(home, buf)      // home location
+    flush()                         // homes durable
+    jsb.s_start    <- 0             // log is empty
+    jsb.s_sequence <- next_tid
+    set jsb checksum
+    write_block(jmap(0), jsb)
+    flush()
+    checkpoint_list <- empty
+    quarantine <- empty             // 2.3 hazard
+    head <- jsb.s_first
+\end{lstlisting}
+\end{column}
+\begin{column}{0.43\textwidth}
+\small
+\textbf{When we checkpoint}
+\begin{itemize}
+  \item the log lacks space for the next transaction (\fld{ensure\_space});
+  \item at unmount and on \fld{sync};
+  \item optionally after every commit (\emph{eager} mode, for tests).
+\end{itemize}
+\vspace{1mm}
+\textbf{Ordering:} home writes $\to$ flush $\to$ journal superblock (\fld{s\_start}) $\to$ flush.\\[1mm]
+The tail must never move past a transaction whose home blocks are not yet durable.
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{A crash during checkpointing is safe}
+\scriptsize
+\begin{tabularx}{\textwidth}{@{}lXX@{}}
+\toprule
+Crash point & State on disk & What recovery does \\
+\midrule
+during the home writes & some home blocks new, some old; \fld{s\_start} still points to T41 & replays T41 and T42 completely \\
+after the flush, before the JSB write & all home blocks new; \fld{s\_start} still points to T41 & replays again: writes the same contents a second time \\
+after the JSB write & home blocks new; \fld{s\_start} $= 0$ & nothing to do \\
+\bottomrule
+\end{tabularx}
+
+\vspace{4mm}
+\normalsize
+\begin{block}{Key property: replay is idempotent}
+Replay writes \emph{full block images} to fixed home locations. Writing the same image twice gives the same result
+as writing it once. Therefore a checkpoint, or a recovery, can be interrupted at any point and simply repeated.
+\end{block}
+\vspace{2mm}
+\small
+This is the reason JBD2 logs physical blocks, not operations such as ``increment the link count'':
+an operation applied twice would give a wrong result.
+\end{frame}

@@ -1,0 +1,502 @@
+\section{1.3 Extent-Based Block Mapping}
+
+% =====================================================================
+\begin{frame}{The mapping problem}
+\centering
+\begin{tikzpicture}[b/.style={draw, minimum width=7mm, minimum height=6mm, inner sep=0pt, font=\scriptsize}]
+  \node[font=\scriptsize, anchor=east] at (-0.5,2) {logical blocks of the file};
+  \foreach \c/\t [count=\i from 0] in {cExt/0,cExt/1,cExt/2,cDir/3,cDir/4,white/5,cItab!60/6,cItab!60/7} {
+     \node[b, fill=\c] (L\i) at (\i*0.75,2) {\t};
+  }
+  \node[font=\scriptsize, text=cBad] at (5*0.75,2.5) {hole};
+  % physical
+  \node[font=\scriptsize, anchor=east] at (-0.5,0) {physical blocks};
+  \foreach \c/\t [count=\i from 0] in {cExt/1000,cExt/1001,cExt/1002,cData/1003,white/,cDir/2050,cDir/2051,white/,cItab!60/3100,cItab!60/3101} {
+     \node[b, fill=\c, minimum width=8.5mm, font=\tiny] (P\i) at (\i*0.95,0) {\t};
+  }
+  \draw[ptr] (L0.south) -- (P0.north); \draw[ptr] (L1.south) -- (P1.north); \draw[ptr] (L2.south) -- (P2.north);
+  \draw[ptr] (L3.south) -- (P5.north); \draw[ptr] (L4.south) -- (P6.north);
+  \draw[ptr] (L6.south) -- (P8.north); \draw[ptr] (L7.south) -- (P9.north);
+  \node[font=\tiny, text=black!60] at (4*0.95,-0.5) {gap};
+  \node[font=\tiny, text=black!60] at (7*0.95,-0.5) {gap};
+\end{tikzpicture}
+
+\vspace{3mm}
+\begin{itemize}\small
+  \item The file system divides a file into \textbf{logical blocks}: block $\ell$ holds bytes $\ell B \dots (\ell+1)B - 1$.
+  \item The central function of the file layer is
+        \[ \mathit{map}(\mathit{inode}, \ell) \to \text{physical block, or ``hole''} \]
+  \item Every read, write and truncate uses it (kernel: \fld{ext4\_map\_blocks()}).
+  \item The figure needs only \textbf{three} records: $(0, 3, 1000)$, $(3, 2, 2050)$, $(6, 2, 3100)$.
+        Each record is an \textbf{extent}: (first logical block, length, first physical block).
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Before ext4: the indirect block map}
+\begin{columns}[T]
+\begin{column}{0.55\textwidth}
+\centering
+\begin{tikzpicture}[font=\tiny]
+  \foreach \i in {0,...,11} \node[draw, fill=cItab!40, minimum width=4.5mm, minimum height=4.5mm, inner sep=0pt] (d\i) at (0,-\i*0.42) {\i};
+  \node[draw, fill=cItab, minimum width=4.5mm, minimum height=4.5mm, inner sep=0pt] (s) at (0,-12*0.42) {S};
+  \node[draw, fill=cItab, minimum width=4.5mm, minimum height=4.5mm, inner sep=0pt] (dd) at (0,-13*0.42) {D};
+  \node[draw, fill=cItab, minimum width=4.5mm, minimum height=4.5mm, inner sep=0pt] (t) at (0,-14*0.42) {T};
+  \node[font=\scriptsize, above] at (0,0.25) {\fld{i\_block}};
+  \foreach \i in {0,1,2} \draw[->, black!50] (d\i.east) -- ++(0.8,0) node[right, draw, fill=cData, inner sep=1pt]{data};
+  \node[draw, fill=cSB!40, minimum width=1.3cm, minimum height=4.5mm, inner sep=1pt] (sb) at (2.2,-12*0.42) {1024 ptrs};
+  \draw[->] (s.east) -- (sb.west);
+  \node[draw, fill=cSB!40, minimum width=1.3cm, minimum height=4.5mm, inner sep=1pt] (db) at (2.2,-13.3*0.42) {1024 ptrs};
+  \draw[->] (dd.east) -- (db.west);
+  \node[draw, fill=cSB!40, minimum width=1.3cm, minimum height=4.5mm, inner sep=1pt] (db2) at (4.2,-13.3*0.42) {1024 ptrs};
+  \draw[->] (db.east) -- (db2.west);
+  \node[font=\scriptsize, align=left, anchor=west] at (1.4,-3.0) {one 4-byte pointer\\for \textbf{every} block};
+\end{tikzpicture}
+\end{column}
+\begin{column}{0.43\textwidth}
+\small
+\textbf{ext2/ext3 block map:} 12 direct pointers, then single, double and triple indirect blocks.\\[2mm]
+\textbf{Problems}
+\begin{itemize}
+  \item A 1 GiB file needs 262\,144 pointers ($\approx$ 1 MiB of metadata).
+  \item Reading block $10^6$ needs up to 3 extra block reads.
+  \item Deleting a large file must read every indirect block.
+  \item 32-bit block numbers only.
+\end{itemize}
+\vspace{1mm}
+\textbf{With extents:} the same 1 GiB file, if contiguous, needs 8 extents of 32\,768 blocks
+($8 \times 12 = 96$ bytes).
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{The three on-disk extent structures (12 bytes each)}
+\centering
+\begin{tikzpicture}
+  \node[font=\small\bfseries, anchor=west] at (0,3.3) {\fld{ext4\_extent\_header} --- starts every node};
+  \strip{0}{2.1}{0.95}{2.5/{\fld{eh\_magic}\\\hex{F30A}\\2 B}/cExt, 2.5/{\fld{eh\_entries}\\valid entries\\2 B}/cExt, 2.5/{\fld{eh\_max}\\capacity\\2 B}/cExt, 2.5/{\fld{eh\_depth}\\0 = leaf\\2 B}/cExt, 3.0/{\fld{eh\_generation}\\(unused)\\4 B}/white}
+  \node[font=\small\bfseries, anchor=west] at (0,1.9) {\fld{ext4\_extent\_idx} --- entry of an interior node};
+  \strip{0}{0.75}{0.95}{5.0/{\fld{ei\_block}\\first logical block covered by the child\\4 B}/cSB, 4.0/{\fld{ei\_leaf\_lo}\\child block (low)\\4 B}/cSB, 2.0/{\fld{ei\_leaf\_hi}\\2 B}/cSB, 2.0/{unused\\2 B}/white}
+  \node[font=\small\bfseries, anchor=west] at (0,0.55) {\fld{ext4\_extent} --- entry of a leaf node};
+  \strip{0}{-0.6}{0.95}{5.0/{\fld{ee\_block}\\first logical block\\4 B}/cDir, 2.0/{\fld{ee\_len}\\length\\2 B}/cDir, 2.0/{\fld{ee\_start\_hi}\\2 B}/cDir, 4.0/{\fld{ee\_start\_lo}\\first physical block (low)\\4 B}/cDir}
+\end{tikzpicture}
+
+\vspace{2mm}
+\small
+\begin{itemize}
+  \item Physical block $= (\fld{ee\_start\_hi} \ll 32)\ |\ \fld{ee\_start\_lo}$ (48 bits).
+        Logical block: 32 bits $\Rightarrow$ max.\ file size $2^{32} \times 4$ KiB $=$ 16 TiB.
+  \item $\fld{ee\_len} \le 32768$: normal extent. $\fld{ee\_len} > 32768$: \textbf{unwritten} extent of
+        length $\fld{ee\_len} - 32768$ (allocated, reads as zeros).
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Depth 0: the whole tree inside the inode}
+\centering
+\begin{tikzpicture}
+  \node[font=\scriptsize, anchor=east] at (-0.1,0.45) {\fld{i\_block} (60 bytes)};
+  \strip[font=\tiny]{0}{0}{0.95}{2.4/{header\\magic F30A\\entries 3, max 4\\depth 0}/cExt, 2.4/{extent 0\\$(0,\ 3,\ 1000)$}/cDir, 2.4/{extent 1\\$(3,\ 2,\ 2050)$}/cDir, 2.4/{extent 2\\$(6,\ 2,\ 3100)$}/cDir, 2.4/{(free slot)}/white}
+  \draw[decorate,decoration={brace,amplitude=4pt,mirror}] (0,-0.08) -- (12,-0.08) node[midway,below=5pt,font=\scriptsize] {$12 + 4 \times 12 = 60$ bytes $\Rightarrow$ \fld{eh\_max} $= 4$};
+\end{tikzpicture}
+
+\vspace{5mm}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\small
+\textbf{Real example} (\fld{debugfs -R "ex big.bin"})\\[1mm]
+\scriptsize
+\texttt{Level Entries  Logical    Physical   Length}\\
+\texttt{ 0/ 0   1/ 1    0 -  73  2066 - 2139    74}\\[2mm]
+\small
+A 300\,000-byte file $=$ 74 blocks, all contiguous: \textbf{one} extent in the inode, no extra block.
+\end{column}
+\begin{column}{0.47\textwidth}
+\small
+\textbf{Real inode bytes} (\fld{hello.txt}, offsets \hex{28}--\hex{3F}):\\[1mm]
+\scriptsize
+\begin{tabular}{@{}lll@{}}
+\toprule
+\hex{28} & \fld{0a f3} & magic \hex{F30A} \\
+\hex{2A} & \fld{01 00} & 1 entry \\
+\hex{2C} & \fld{04 00} & max 4 \\
+\hex{2E} & \fld{00 00} & depth 0 \\
+\hex{34} & \fld{00 00 00 00} & \fld{ee\_block} = 0 \\
+\hex{38} & \fld{01 00} & \fld{ee\_len} = 1 \\
+\hex{3C} & \fld{40 0e 00 00} & start = 3648 \\
+\bottomrule
+\end{tabular}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Depth 1: the root becomes an index}
+\centering
+\begin{tikzpicture}
+  \node[font=\scriptsize, anchor=east] at (-0.1,3.0) {\fld{i\_block}};
+  \strip[font=\tiny]{0}{2.62}{0.75}{2.2/{header\\entries 2, max 4\\\textbf{depth 1}}/cExt, 2.2/{index 0\\$\ell \ge 0$ $\to$ blk 5000}/cSB, 2.2/{index 1\\$\ell \ge 1000$ $\to$ blk 5001}/cSB, 1.6/{free}/white, 1.6/{free}/white}
+  % leaf blocks
+  \strip[font=\tiny]{-0.6}{0.4}{0.75}{1.4/{header\\depth 0\\max 340}/cExt, 1.2/{$(0,300,$\\$7000)$}/cDir, 1.2/{$(300,700,$\\$9000)$}/cDir, 0.8/{\dots}/white}
+  \node[font=\scriptsize, anchor=north] at (1.7,0.35) {leaf block 5000};
+  \strip[font=\tiny]{6.0}{0.4}{0.75}{1.4/{header\\depth 0\\max 340}/cExt, 1.2/{$(1000,500,$\\$12000)$}/cDir, 1.2/{$(2000,100,$\\$15000)$}/cDir, 0.8/{\dots}/white}
+  \node[font=\scriptsize, anchor=north] at (8.3,0.35) {leaf block 5001};
+  \draw[ptr] (3.3,2.62) -- (1.5,1.15);
+  \draw[ptr] (5.5,2.62) -- (7.6,1.15);
+\end{tikzpicture}
+
+\vspace{2mm}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\small
+\begin{itemize}
+  \item Entries in every node are \textbf{sorted} by logical block; extents never overlap.
+  \item Index $i$ covers logical blocks from its \fld{ei\_block} up to the next index's \fld{ei\_block}.
+  \item All leaves are at the same depth (a B$^+$-tree keyed by logical block).
+  \item Logical blocks 1500--1999 are a hole.
+\end{itemize}
+\end{column}
+\begin{column}{0.47\textwidth}
+\scriptsize
+\textbf{Capacity} ($B = 4096$)\\[1mm]
+\begin{tabular}{@{}lr@{}}
+\toprule
+Node & entries \\
+\midrule
+root in inode & 4 \\
+tree block: $\lfloor (4096 - 12)/12 \rfloor$ & 340 \\
+\midrule
+depth 0 & 4 extents \\
+depth 1 & $4 \times 340 = 1\,360$ extents \\
+depth 2 & $4 \times 340^2 = 462\,400$ extents \\
+\bottomrule
+\end{tabular}\\[1mm]
+\small Our scope: depth 0 and depth 1.
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[fragile]{Lookup: logical block $\to$ physical block}
+\begin{columns}[T]
+\begin{column}{0.54\textwidth}
+\begin{lstlisting}
+// returns physical block, or 0 for a hole
+function extent_lookup(node, L):
+    h <- header(node)
+    if h.eh_magic != 0xF30A:
+        error("corrupt extent node")
+    if h.eh_depth > 0:                // index node
+        k <- last index with ei_block <= L
+        if k = none: return 0         // hole
+        child <- read_block(leaf_of(index[k]))
+        return extent_lookup(child, L)
+    // leaf node
+    e <- last extent with ee_block <= L
+    if e = none: return 0             // hole
+    len <- e.ee_len
+    if len > 32768:                   // unwritten
+        return 0                      //  -> zeros
+    if L < e.ee_block + len:
+        return start_of(e) + (L - e.ee_block)
+    return 0                          // after e: hole
+
+function bmap(inode, L):
+    return extent_lookup(inode.i_block, L)
+\end{lstlisting}
+\end{column}
+\begin{column}{0.43\textwidth}
+\small
+\textbf{Trace:} $L = 1203$ in the depth-1 tree.
+\begin{enumerate}\scriptsize
+  \item Root: depth 1. Indexes start at 0 and 1000. Last with $\le 1203$: index 1 $\to$ block 5001.
+  \item Block 5001: depth 0. Extents start at 1000 and 2000. Last with $\le 1203$: $(1000, 500, 12000)$.
+  \item $1203 < 1000 + 500$, so the block is mapped:\\
+        $12000 + (1203 - 1000) = \mathbf{12203}$.
+\end{enumerate}
+\textbf{Trace:} $L = 1700$.
+\begin{enumerate}\scriptsize
+  \item Root $\to$ block 5001.
+  \item Last extent with $\le 1700$: $(1000, 500, 12000)$.
+  \item $1700 \ge 1500$ $\Rightarrow$ \textbf{hole}, returns 0.
+\end{enumerate}
+\small
+The search in a node can be binary, because entries are sorted.
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[fragile]{Reading a byte range from a file}
+\begin{columns}[T]
+\begin{column}{0.55\textwidth}
+\begin{lstlisting}
+function file_read(ino, offset, count):
+    inode <- read_inode(ino)
+    size  <- inode.size
+    if offset >= size: return []          // EOF
+    count <- min(count, size - offset)
+    out <- []
+    while count > 0:
+        L    <- offset div B
+        boff <- offset mod B
+        n    <- min(B - boff, count)
+        p    <- bmap(inode, L)
+        if p = 0:
+            chunk <- n zero bytes          // hole
+        else:
+            chunk <- read_block(p)[boff .. boff+n-1]
+        append chunk to out
+        offset <- offset + n
+        count  <- count - n
+    return out
+\end{lstlisting}
+\end{column}
+\begin{column}{0.42\textwidth}
+\centering
+\begin{tikzpicture}[b/.style={draw, minimum width=1.5cm, minimum height=6mm, inner sep=0pt, font=\scriptsize}]
+  \node[b, fill=cExt] (a) at (0,0) {block $L$};
+  \node[b, fill=cExt] (b) at (1.5,0) {block $L+1$};
+  \node[b, fill=cExt] (c) at (3.0,0) {block $L+2$};
+  \draw[cBad, line width=3pt] (-0.25,-0.4) -- (3.4,-0.4);
+  \draw[|<->|] (-0.25,0.55) -- (3.4,0.55) node[midway,above,font=\scriptsize]{requested range};
+  \node[font=\tiny, below] at (0,-0.5) {partial};
+  \node[font=\tiny, below] at (1.5,-0.5) {full};
+  \node[font=\tiny, below] at (3.0,-0.5) {partial};
+\end{tikzpicture}
+\vspace{3mm}
+
+\small
+\begin{itemize}
+  \item The range is cut at block boundaries; the first and last pieces can be partial.
+  \item A hole and an unwritten extent both give zeros, with no disk read.
+  \item The result is never longer than \fld{i\_size}.
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[fragile]{Writing: map, or allocate and insert an extent}
+\begin{columns}[T]
+\begin{column}{0.56\textwidth}
+\begin{lstlisting}
+function file_write(ino, offset, data):
+    inode <- read_inode(ino)
+    pos <- 0
+    while pos < len(data):
+        L    <- (offset + pos) div B
+        boff <- (offset + pos) mod B
+        n    <- min(B - boff, len(data) - pos)
+        p    <- bmap(inode, L)
+        if p = 0:                          // unmapped
+            want <- blocks still to write from L
+            (p, got) <- alloc_blocks(goal(inode, L), want)
+            extent_insert(inode, (L, got, p))
+            zero the new blocks that are written
+              only partially
+        buf <- read_block(p)               // keep old
+        buf[boff .. boff+n-1] <- data[pos .. pos+n-1]
+        write_block(p, buf)
+        pos <- pos + n
+    inode.size  <- max(inode.size, offset + len(data))
+    inode.mtime <- inode.ctime <- now()
+    write_inode(ino, inode)
+\end{lstlisting}
+\end{column}
+\begin{column}{0.41\textwidth}
+\small
+\fld{goal(inode, L)}: if the extent before $L$ is $(\ell_0, n_0, p_0)$, the goal is
+$p_0 + (L - \ell_0)$, so the new blocks continue that extent physically. Otherwise: the first
+data block of the inode's group.\\[2mm]
+\fld{alloc\_blocks} is asked for \emph{all} the blocks that the write still needs, so
+a large write gets one long extent, not many short ones.\\[2mm]
+\fld{i\_blocks} increases by $8$ per new 4 KiB block (512-byte units), and also
+for a new extent tree block.
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Inserting an extent: merge first}
+\centering
+\begin{tikzpicture}
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,3.1) {Case 1: merge (most common: a file that grows at its end)};
+  \strip[font=\tiny]{0}{2.3}{0.65}{1.6/{header\\entries 1}/cExt, 2.2/{$(0,\ 3,\ 1000)$}/cDir, 1.2/{}/white, 1.2/{}/white, 1.2/{}/white}
+  \node[font=\scriptsize] at (8.5,2.62) {$+\ (3,\ 2,\ 1003)$};
+  \draw[->, thick] (9.6,2.62) -- (10.2,2.62);
+  \node[draw, fill=cDir, font=\tiny, minimum height=0.65cm, text width=2.0cm, align=center] at (11.4,2.62) {$(0,\ 5,\ 1000)$\\(\fld{ee\_len} 3 $\to$ 5)};
+  \node[font=\scriptsize, anchor=west, text width=12cm] at (-0.2,1.85) {Condition: $\ell_{new} = \ell + n$ \ and \ $p_{new} = p + n$ \ and \ $n + n_{new} \le 32768$. Only \fld{ee\_len} changes.};
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,1.2) {Case 2: insert in sorted position (shift the later entries right)};
+  \strip[font=\tiny]{0}{0.35}{0.65}{1.6/{header\\entries 2}/cExt, 2.2/{$(0,\ 3,\ 1000)$}/cDir, 2.2/{$(6,\ 2,\ 3100)$}/cDir, 1.6/{}/white, 1.6/{}/white}
+  \node[font=\scriptsize] at (10.3,0.67) {$+\ (3,\ 2,\ 2050)$};
+  \strip[font=\tiny]{0}{-0.6}{0.65}{1.6/{header\\entries 3}/cExt, 2.2/{$(0,\ 3,\ 1000)$}/cDir, 2.2/{$(3,\ 2,\ 2050)$}/cBad!30, 2.2/{$(6,\ 2,\ 3100)$}/cDir, 1.6/{}/white}
+  \draw[->, thick, cBad] (4.9,0.33) -- (7.1,0.07) node[midway, above, font=\tiny, text=cBad]{shift};
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,-1.15) {Case 3: the node is full $\Rightarrow$ grow the tree (next slide)};
+\end{tikzpicture}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Growing in depth: root full (4 extents) $\to$ depth 1}
+\centering
+\begin{tikzpicture}
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,3.3) {Before: the root in \fld{i\_block} is full, and a 5th extent must be inserted};
+  \strip[font=\tiny]{0}{2.5}{0.65}{1.8/{header\\4/4, depth 0}/cExt, 1.9/{$e_0$}/cDir, 1.9/{$e_1$}/cDir, 1.9/{$e_2$}/cDir, 1.9/{$e_3$}/cDir}
+  \node[font=\scriptsize] at (11,2.82) {$+\ e_4$};
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,1.9) {After:};
+  \strip[font=\tiny]{0}{1.1}{0.65}{1.8/{header\\1/4, \textbf{depth 1}}/cExt, 2.6/{index $(\ell(e_0) \to N)$}/cSB, 1.9/{}/white, 1.9/{}/white, 1.9/{}/white}
+  \strip[font=\tiny]{1.5}{-0.4}{0.65}{1.8/{header\\5/340, depth 0}/cExt, 1.3/{$e_0$}/cDir, 1.3/{$e_1$}/cDir, 1.3/{$e_2$}/cDir, 1.3/{$e_3$}/cDir, 1.3/{$e_4$}/cBad!30, 1.6/{\dots\ free}/white}
+  \node[font=\scriptsize, anchor=north] at (6.5,-0.45) {new leaf block $N$ (allocated near the file's data)};
+  \draw[ptr] (3.1,1.1) -- (3.0,0.25);
+\end{tikzpicture}
+
+\vspace{2mm}
+\small
+\begin{enumerate}
+  \item The root has a fixed place (the inode), so it cannot split. Allocate a new block $N$.
+  \item Copy all 4 root entries into $N$; set $N$'s header: depth 0, \fld{eh\_max} $= 340$.
+  \item Rewrite the root: depth 1, one index entry pointing to $N$. Then insert $e_4$ into $N$.
+  \item Add 8 to \fld{i\_blocks} for block $N$. Write $N$ first, then the inode.
+\end{enumerate}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[fragile]{Extent insertion in pseudocode (depth $\le 1$)}
+\begin{columns}[T]
+\begin{column}{0.54\textwidth}
+\begin{lstlisting}
+function extent_insert(inode, new):
+    root <- inode.i_block
+    if root.depth = 0:
+        if try_merge(root, new): return
+        if root.entries < 4:
+            insert_sorted(root, new); return
+        grow_depth(inode)            // root -> index
+    // depth 1: choose the leaf that covers new.L
+    k    <- last index with ei_block <= new.L
+            (or index 0)
+    leaf <- read_block(child(k))
+    if try_merge(leaf, new) or leaf.entries < 340:
+        if not merged: insert_sorted(leaf, new)
+        if new.L < root.index[k].ei_block:
+            root.index[k].ei_block <- new.L
+        write_block(child(k), leaf); return
+    split_leaf(inode, k)             // leaf full
+    extent_insert(inode, new)        // retry
+\end{lstlisting}
+\end{column}
+\begin{column}{0.43\textwidth}
+\begin{lstlisting}
+function split_leaf(inode, k):
+    root <- inode.i_block
+    if root.entries = 4:
+        error(-ENOSPC)   // would need depth 2
+    leaf <- read_block(child(k))
+    (N, _) <- alloc_blocks(child(k) + 1, 1)
+    upper <- leaf.entries[170 .. 339]
+    leaf.entries <- leaf.entries[0 .. 169]
+    write_block(N, new leaf with upper)
+    write_block(child(k), leaf)
+    insert_sorted(root,
+        index(upper[0].ee_block -> N))
+    inode.blocks <- inode.blocks + B/512
+\end{lstlisting}
+\vspace{1mm}
+\small
+A depth-1 tree holds up to $4 \times 340 = 1\,360$ extents. A file needs more only if it is
+extremely fragmented. Depth 2 is out of scope; the case returns an error.
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Sparse files: holes are unmapped logical ranges}
+\centering
+\begin{tikzpicture}[b/.style={draw, minimum width=6mm, minimum height=6mm, inner sep=0pt, font=\tiny}]
+  \foreach \c/\t [count=\i from 0] in {cExt/0,cExt/1,white/,white/,white/,white/,white/,white/,white/,white/,white/,white/,cDir/1000,cDir/1001} {
+     \node[b, fill=\c] at (\i*0.62,0) {\t};
+  }
+  \node[font=\scriptsize] at (5*0.62,-0.55) {hole: logical blocks 2--999 (no extent, no disk space)};
+  \node[font=\scriptsize, anchor=west] at (9.0,0.6) {extents: $(0, 2, p)$ and $(1000, 2, q)$};
+\end{tikzpicture}
+
+\vspace{3mm}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\small
+\textbf{How a hole is created}
+\begin{itemize}
+  \item \fld{write} at an offset beyond the end of the file: only the written blocks are allocated.
+  \item \fld{truncate} to a larger size: \fld{i\_size} grows, no blocks are allocated.
+\end{itemize}
+\textbf{Consequences}
+\begin{itemize}
+  \item \fld{i\_size} $= 1002 \times 4096$ (logical length); \fld{i\_blocks} $= 4 \times 8 = 32$.
+  \item A read in the hole returns zeros (\fld{bmap} gives 0).
+\end{itemize}
+\end{column}
+\begin{column}{0.47\textwidth}
+\small
+\textbf{Writing into a hole} later, for example block 500:
+\begin{enumerate}
+  \item \fld{bmap} returns 0 $\Rightarrow$ allocate a block.
+  \item Insert $(500, 1, r)$ \emph{between} the two existing extents (sorted insert).
+  \item \fld{i\_size} does not change; \fld{i\_blocks} $+ 8$.
+\end{enumerate}
+\vspace{1mm}
+\textbf{Test:} \fld{truncate -s 1G f} creates a 1 GiB file with \fld{i\_blocks} $= 0$; \fld{debugfs -R "ex f"}
+shows no extents.
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[fragile]{Truncate: removing extents beyond the new size}
+\begin{columns}[T]
+\begin{column}{0.55\textwidth}
+\begin{lstlisting}
+function file_truncate(ino, new_size):
+    inode <- read_inode(ino)
+    keep  <- ceil(new_size / B)   // blocks to keep
+    for each extent e in all leaves, last first:
+        end <- e.ee_block + len(e)
+        if e.ee_block >= keep:        // fully removed
+            free_blocks(start_of(e), len(e))
+            remove e from its node
+        else if end > keep:           // partly removed
+            cut <- end - keep
+            free_blocks(start_of(e) + len(e) - cut, cut)
+            e.ee_len <- e.ee_len - cut
+    free every leaf block that became empty
+    if depth = 1 and total extents <= 4:
+        move extents back into the root (depth 0)
+    zero the tail of the last block after new_size
+    inode.size <- new_size
+    inode.blocks <- recomputed
+    inode.mtime <- inode.ctime <- now()
+    write_inode(ino, inode)
+\end{lstlisting}
+\end{column}
+\begin{column}{0.42\textwidth}
+\centering
+\begin{tikzpicture}[b/.style={draw, minimum width=5mm, minimum height=5.5mm, inner sep=0pt, font=\tiny}]
+  \foreach \c [count=\i from 0] in {cExt,cExt,cExt,cExt,cExt,cDir,cDir,cDir} \node[b, fill=\c] at (\i*0.5,0) {\i};
+  \draw[cBad, very thick] (1.0,-0.45) -- (1.0,0.45);
+  \node[font=\tiny, text=cBad] at (1.0,0.65) {new size};
+  \foreach \c [count=\i from 0] in {cExt,cExt,cExt,white,white,white,white,white} \node[b, fill=\c] at (\i*0.5,-1.3) {\i};
+  \node[font=\tiny, anchor=west] at (4.1,0) {$(0,5,p)$ $(5,3,q)$};
+  \node[font=\tiny, anchor=west] at (4.1,-1.3) {$(0,3,p)$};
+  \draw[->] (1.75,-0.4) -- (1.75,-0.9);
+\end{tikzpicture}
+
+\vspace{3mm}
+\small
+\begin{itemize}
+  \item New size $2.5$ blocks: keep 3. $(5,3,q)$ is freed; $(0,5,p)$ becomes $(0,3,p)$, blocks $p{+}3$, $p{+}4$ are freed.
+  \item \fld{unlink} of the last name calls \fld{file\_truncate(ino, 0)}.
+  \item A long truncate is protected by the \textbf{orphan list} (2.5).
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}

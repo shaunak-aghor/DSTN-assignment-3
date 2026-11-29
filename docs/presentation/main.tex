@@ -1,0 +1,114 @@
+% =====================================================================
+%  ext4: Design and Implementation -- presentation (iteration 1)
+%  Build:  latexmk -pdf main.tex      (or: pdflatex main.tex twice)
+% =====================================================================
+\documentclass[aspectratio=169,10pt]{beamer}
+\usetheme[progressbar=frametitle,numbering=fraction,sectionpage=progressbar]{metropolis}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc,decorations.pathreplacing,fit,backgrounds,shapes.geometric,shapes.misc}
+
+% ---------------------------------------------------------------------
+%  Colours used consistently in every diagram
+% ---------------------------------------------------------------------
+\definecolor{cSB}{HTML}{9EC5E8}      % superblock / GDT
+\definecolor{cBmp}{HTML}{A8DCC8}     % bitmaps
+\definecolor{cItab}{HTML}{CDB8E6}    % inode table / inodes
+\definecolor{cData}{HTML}{E4E4E4}    % data blocks
+\definecolor{cFree}{HTML}{FFFFFF}    % free space
+\definecolor{cJnl}{HTML}{F6C98B}     % journal
+\definecolor{cExt}{HTML}{F4E3A1}     % extent structures
+\definecolor{cDir}{HTML}{B9E0A5}     % directory entries
+\definecolor{cBad}{HTML}{E8857E}     % corruption / error / highlight
+\definecolor{cKw}{HTML}{1F4E9A}      % pseudocode keywords
+\definecolor{cCm}{HTML}{6B7B8C}      % pseudocode comments
+
+\setbeamercolor{alerted text}{fg=cBad!80!black}
+
+% ---------------------------------------------------------------------
+%  Pseudocode style
+% ---------------------------------------------------------------------
+\lstdefinelanguage{pseudo}{
+  morekeywords={function,if,then,else,for,each,in,while,do,return,
+    and,or,not,break,continue,to,repeat,until,true,false,null,
+    error,step,downto},
+  sensitive=true,
+  morecomment=[l]{//},
+  morestring=[b]",
+}
+\lstset{
+  language=pseudo,
+  basicstyle=\ttfamily\scriptsize,
+  keywordstyle=\bfseries\color{cKw},
+  commentstyle=\itshape\color{cCm},
+  stringstyle=\color{cBad!70!black},
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  aboveskip=2pt, belowskip=2pt,
+  xleftmargin=4pt,
+  frame=leftline, framerule=1.2pt, rulecolor=\color{cKw!50},
+  literate={<-}{{$\leftarrow$}}2 {!=}{{$\neq$}}2 {<=}{{$\le$}}2 {>=}{{$\ge$}}2
+           {->}{{$\rightarrow$}}2,
+}
+
+% ---------------------------------------------------------------------
+%  TikZ helpers
+% ---------------------------------------------------------------------
+\tikzset{
+  >={Stealth[length=2mm]},
+  box/.style={draw, rounded corners=1pt, inner sep=2pt, font=\scriptsize, align=center},
+  blk/.style={draw, minimum height=7mm, inner sep=0pt, font=\scriptsize, align=center},
+  note/.style={font=\scriptsize, align=left, text=black!75},
+  ptr/.style={->, thick, black!70},
+  hl/.style={draw=cBad, very thick},
+  lay/.style={draw, rounded corners=2pt, minimum width=8.2cm, minimum height=6.2mm,
+              font=\scriptsize, align=center, fill=#1},
+  lay/.default=white,
+}
+
+% \strip[node options]{x}{y}{height}{w1/label1/colour1, w2/label2/colour2, ...}
+% Draws a horizontal row of adjacent boxes; widths in cm.
+% Node k of the strip is named  <prefix>k  where prefix is given with  name prefix=...
+\newcommand{\strip}[5][]{%
+  \foreach \w/\l/\c [count=\k, remember=\nx as \x (initially #2)] in {#5} {%
+    \pgfmathsetmacro{\nx}{\x+\w}%
+    \pgfmathsetmacro{\tw}{max(\w-0.06,0.05)}%
+    \node[blk, fill=\c, minimum width=\w cm, text width=\tw cm, minimum height=#4cm,
+          anchor=south west, #1] (s\k) at (\x,#3) {\l};%
+  }%
+}
+
+\newcommand{\fld}[1]{\texttt{#1}}
+\newcommand{\hex}[1]{\texttt{0x#1}}
+
+\title{The ext4 File System}
+\subtitle{Design and Implementation of the Core and Reliability Features}
+\author{Shaunak Hrishikesh Aghor \quad (2023A3PS0220G)\\
+        Sudeep Kalvakuntla \quad (2023A8PS1248G)\\
+        Shreya Baid \quad (2023B3A70876G)}
+\institute{Data Storage Technologies and Networks}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\input{sections/00_intro}
+\input{sections/01_layout}
+\input{sections/02_allocation}
+\input{sections/03_extents}
+\input{sections/04_directories}
+\input{sections/05_duplication}
+\input{sections/06_backup}
+\input{sections/07_journal}
+\input{sections/08_checkpoint}
+\input{sections/09_recovery}
+
+\end{document}

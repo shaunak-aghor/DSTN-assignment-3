@@ -1,0 +1,219 @@
+\section{2.1 Metadata Duplication and Checksums}
+
+% =====================================================================
+\begin{frame}{Why duplicate metadata}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\small
+\begin{itemize}
+  \item The superblock and the GDT are needed to find \emph{anything}: block size, group size,
+        position of every bitmap and inode table.
+  \item One bad sector at byte 1024 makes the whole file system unreadable, although all files are intact.
+  \item ext4 therefore keeps \textbf{backup copies} of the superblock and the GDT in other groups,
+        far apart on the disk.
+  \item A \textbf{checksum} tells whether a copy is correct. Without it, a corrupt copy with the right
+        magic number would be accepted.
+\end{itemize}
+\end{column}
+\begin{column}{0.47\textwidth}
+\centering
+\begin{tikzpicture}[font=\scriptsize]
+  \node[box, fill=cSB] (sb) at (0,2) {Superblock};
+  \node[box, fill=cSB] (gdt) at (0,1) {GDT};
+  \node[box, fill=cBmp] (bm) at (-1.6,0) {bitmaps};
+  \node[box, fill=cItab] (it) at (1.6,0) {inode tables};
+  \node[box, fill=cExt] (ex) at (1.6,-1) {extent trees};
+  \node[box, fill=cDir] (dr) at (-1.6,-1) {directories};
+  \node[box, fill=cData] (fd) at (0,-2) {all file data};
+  \draw[ptr] (sb) -- (gdt); \draw[ptr] (gdt) -- (bm); \draw[ptr] (gdt) -- (it);
+  \draw[ptr] (it) -- (ex); \draw[ptr] (it) -- (dr); \draw[ptr] (ex) -- (fd); \draw[ptr] (dr) -- (fd);
+  \draw[cBad, very thick] (-0.85,1.75) -- (0.85,2.25); \draw[cBad, very thick] (-0.85,2.25) -- (0.85,1.75);
+  \node[text=cBad, anchor=west] at (1.0,2.0) {lost $\Rightarrow$ all lost};
+\end{tikzpicture}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Where the backups are: \fld{sparse\_super}}
+\centering
+\begin{tikzpicture}[g/.style={draw, minimum width=4.3mm, minimum height=6mm, inner sep=0pt, font=\tiny}]
+  \foreach \i in {0,...,27} {
+    \ifnum\i=0 \def\c{cSB!100!black!70}\else\ifnum\i=1 \def\c{cSB!60}\else\ifnum\i=3 \def\c{cSB!60}\else\ifnum\i=5 \def\c{cSB!60}\else\ifnum\i=7 \def\c{cSB!60}\else\ifnum\i=9 \def\c{cSB!60}\else\ifnum\i=25 \def\c{cSB!60}\else\ifnum\i=27 \def\c{cSB!60}\else\def\c{white}\fi\fi\fi\fi\fi\fi\fi\fi
+    \node[g, fill=\c] at (\i*0.47,0) {\i};
+  }
+  \node[font=\scriptsize, anchor=west] at (0,-0.6) {groups 0--27: dark $=$ primary, light $=$ backup of SB $+$ GDT, white $=$ no copy};
+\end{tikzpicture}
+
+\vspace{5mm}
+\begin{itemize}
+  \item Copies only in group 0, group 1, and groups that are powers of 3, 5 or 7:
+        \[ 0, 1, 3, 5, 7, 9, 25, 27, 49, 81, 125, 243, 343, \dots \]
+  \item A 1 TiB file system (8\,192 groups) has 19 copies instead of 8\,192.
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{What a backup group contains}
+\centering
+\begin{tikzpicture}
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,2.55) {Group 0 ($B = 4096$)};
+  \strip[font=\tiny]{0}{1.7}{0.7}{1.0/{boot\\1 KiB}/cData, 1.0/{SB\\1 KiB}/cSB, 2.0/{(rest of\\block 0)}/white, 1.6/{GDT\\block 1}/cSB, 1.4/{bitmaps}/cBmp, 2.6/{inode table}/cItab, 3.0/{data}/cData}
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,1.25) {Group 1 (backup group)};
+  \strip[font=\tiny]{0}{0.4}{0.7}{1.0/{SB copy\\1 KiB}/cSB!60, 3.0/{(rest of\\block 32768)}/white, 1.6/{GDT copy\\block 32769}/cSB!60, 1.4/{bitmaps}/cBmp, 2.6/{inode table}/cItab, 3.0/{data}/cData}
+\end{tikzpicture}
+
+\vspace{3mm}
+\small
+\begin{itemize}
+  \item The copy in group $g$ is at the start of block $\mathit{first\_block}(g)$; only group 0 has the
+        1024-byte boot area in front of the superblock.
+  \item \fld{s\_block\_group\_nr} in each copy records the group that holds it.
+  \item The GDT copy follows in the next block and describes \emph{all} groups.
+  \item The kernel updates only the primary copy during normal use. The \textbf{geometry} fields of a backup
+        (sizes, bitmap and inode-table locations) are reliable; the \textbf{free counts} are old.
+  \item The backups are rewritten only by the user-space tools: \fld{mkfs} (at creation), \fld{resize2fs}
+        (when groups are added), and \fld{tune2fs} / \fld{e2fsck} (feature changes and repairs).
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{CRC32C checksums on all metadata (\fld{metadata\_csum})}
+\begin{columns}[T]
+\begin{column}{0.42\textwidth}
+\centering
+\begin{tikzpicture}[font=\scriptsize]
+  \node[box, fill=cSB] (u) at (0,2.2) {\fld{s\_uuid} (16 bytes)};
+  \node[box, fill=cSB!50] (fs) at (0,1.2) {fs seed $=$ crc32c(\hex{FFFFFFFF}, uuid)};
+  \node[box, fill=cItab!50, text width=4.2cm] (is) at (0,-0.1) {inode seed $=$ crc32c(fs seed, inode number, \fld{i\_generation})};
+  \node[box, fill=cData, text width=4.2cm] (cs) at (0,-1.5) {checksum $=$ crc32c(seed, bytes of the structure)};
+  \draw[ptr] (u) -- (fs); \draw[ptr] (fs) -- (is); \draw[ptr] (is) -- (cs);
+\end{tikzpicture}
+\end{column}
+\begin{column}{0.55\textwidth}
+\footnotesize
+\begin{itemize}
+  \item A CRC is computed byte by byte from a starting value, the \textbf{seed}. The same bytes with a
+        different seed give a different checksum.
+  \item ext4 does not use a fixed seed. It first runs the CRC over data that \textbf{identifies the owner}
+        of the structure and uses that result as the seed:
+  \begin{itemize}
+    \item \textbf{fs seed:} CRC of the file system UUID. Used for the group descriptors and the bitmaps.
+    \item \textbf{inode seed:} the fs seed continued over the inode number and \fld{i\_generation}. Used for
+          everything that belongs to one inode: the inode, its extent blocks, its directory blocks.
+  \end{itemize}
+  \item Result: a block is valid only in its own file system and for its own inode. A correct-looking block
+        from another image, or a stale block of a deleted file, fails the check.
+  \item The superblock is the exception: its seed is \hex{FFFFFFFF} (it contains the UUID itself).
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Checksum tails inside blocks}
+\centering
+\begin{tikzpicture}
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,2.6) {Directory block: the last 12 bytes are a fake entry (\fld{ext4\_dir\_entry\_tail})};
+  \strip[font=\tiny]{0}{1.75}{0.7}{1.2/{.}/cDir, 1.2/{..}/cDir, 2.0/{entries}/cDir, 5.6/{slack of last entry}/white, 3.6/{inode 0, rec\_len 12,\\name\_len 0, type \hex{DE},\\\fld{det\_checksum}}/cBad!25}
+  \draw[decorate,decoration={brace,amplitude=4pt,mirror}] (0,1.7) -- (10.0,1.7) node[midway,below=4pt,font=\scriptsize]{sum of \fld{rec\_len} $= B - 12$};
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.2,0.6) {Extent tree block: 4-byte tail after the last possible entry (\fld{ext4\_extent\_tail})};
+  \strip[font=\tiny]{0}{-0.25}{0.7}{1.6/{header\\max 340}/cExt, 1.4/{$e_0$}/cDir, 1.4/{$e_1$}/cDir, 1.4/{\dots}/cDir, 5.4/{unused entries up to \fld{eh\_max}}/white, 1.2/{\fld{et\_}\\\fld{checksum}}/cBad!25, 1.2/{(unused)}/white}
+  \node[font=\tiny, text=black!60] at (12.4,-0.45) {byte $12 + 12 \times 340 = 4092$};
+\end{tikzpicture}
+
+\vspace{4mm}
+\small
+\begin{itemize}
+  \item With \fld{metadata\_csum}, \fld{dir\_add} must keep the tail: usable space in a directory block is $B - 12$.
+        \fld{mkdir} writes the tail into the new block; ``\fld{..}'' gets $\fld{rec\_len} = B - 24$.
+  \item Every write of a metadata block recomputes its checksum just before the block goes to disk.
+  \item Every read verifies it. A mismatch is reported as \fld{-EFSBADCRC}; the block is not used.
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Reaction to a checksum failure}
+\scriptsize
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Failed structure & Redundant source & What usually happens (kernel / \fld{e2fsck}) \\
+\midrule
+primary superblock & SB copies in backup groups & mount fails; \fld{e2fsck} is run with a backup copy and writes it back
+as the primary \\
+group descriptor & GDT copies in backup groups & mount fails (``group descriptors corrupted''); \fld{e2fsck} takes the
+descriptors from a backup GDT and recomputes the free counts \\
+block / inode bitmap & none on disk & the kernel marks the group as corrupt and stops allocating from it; \fld{e2fsck}
+rebuilds the bitmap from a scan of all inodes \\
+inode, extent block, directory block & none on disk (an older copy may be in the journal) & access to that file fails
+with ``structure needs cleaning''; the error is logged and, depending on \fld{s\_errors}, the file system is remounted
+read-only; \fld{e2fsck} repairs or clears the structure \\
+journal block & --- & recovery stops at that transaction; later transactions are not replayed \\
+\bottomrule
+\end{tabularx}
+
+\vspace{4mm}
+\normalsize
+\begin{itemize}
+  \item Only the superblock and the GDT have redundant copies, so only they can be restored automatically.
+  \item For all other structures the checksum gives \textbf{detection}, not correction.
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Automated restoration of the superblock: flow}
+\centering
+\begin{tikzpicture}[font=\scriptsize, node distance=3mm,
+   dec/.style={draw, diamond, aspect=3.2, fill=cSB!30, inner sep=0pt, align=center},
+   act/.style={box, fill=white, text width=3.0cm}]
+  \node[act] (r) {read 1024 bytes at byte 1024};
+  \node[dec, below=of r] (v) {magic $=$ \hex{EF53}\\and checksum ok?};
+  \node[act, fill=cDir!60, right=12mm of v] (ok) {use the primary copy; mount};
+  \node[act, below=of v, text width=4.2cm] (c) {for $B \in \{1024, 2048, 4096\}$: candidate at block $\mathit{first\_data} + 8B$ (start of group 1)};
+  \node[dec, below=of c] (v2) {valid copy?\\\fld{s\_block\_group\_nr} $= 1$};
+  \node[act, left=12mm of v2] (n) {try the next backup group\\(3, 5, 7, 9, \dots)};
+  \node[act, fill=cBad!25, right=12mm of v2, text width=3.4cm] (rs) {restore: write the copy at byte 1024 with \fld{s\_block\_group\_nr} $= 0$;
+     restore GDT; recompute free counts; new checksum};
+  \draw[ptr] (r) -- (v);
+  \draw[ptr] (v) -- node[above]{yes} (ok);
+  \draw[ptr] (v) -- node[right]{no} (c);
+  \draw[ptr] (c) -- (v2);
+  \draw[ptr] (v2) -- node[above]{yes} (rs);
+  \draw[ptr] (v2) -- node[above]{no} (n);
+  \draw[ptr] (n.north) |- (c.west);
+\end{tikzpicture}
+
+\vspace{1mm}
+\small
+The block size is unknown when the primary copy is bad, so each candidate block size is tried.
+$\mathit{bpg} = 8B$ is the default and the value \fld{mkfs} uses.
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Automated restoration: the steps}
+\begin{columns}[T]
+\begin{column}{0.49\textwidth}
+\small
+\textbf{1. Find a valid backup}
+\begin{enumerate}
+  \item The block size is unknown, so try $B = 1024$, $2048$, $4096$ in turn.
+  \item For each $B$, group $g$ starts at block $\mathit{first} + g \cdot 8B$ ($\mathit{first} = 1$ for
+        $B = 1024$, else 0). Try $g = 1, 3, 5, 7, 9, 25, \dots$ until the end of the image.
+  \item Accept a candidate only if: magic is \hex{EF53}, its block-size field equals the $B$ being tried,
+        \fld{s\_block\_group\_nr} $= g$, and its checksum is correct.
+\end{enumerate}
+\end{column}
+\begin{column}{0.48\textwidth}
+\small
+\textbf{2. Restore the primary copy}
+\begin{enumerate}
+  \item Read the GDT copy in the block after the backup superblock; verify each descriptor checksum.
+  \item Recompute the free block and inode counts of every group from its bitmaps (the counts in a backup
+        are old).
+  \item Set \fld{s\_block\_group\_nr} $= 0$, update the totals, recompute the checksum.
+  \item Write the superblock at byte 1024 and the GDT at block $\mathit{first} + 1$.
+\end{enumerate}
+\end{column}
+\end{columns}
+\end{frame}
+

@@ -1,0 +1,395 @@
+\section{2.3 Synchronous Metadata Journaling}
+
+% =====================================================================
+\begin{frame}{The problem: a crash in the middle of an operation}
+\centering
+\begin{tikzpicture}[font=\scriptsize]
+  \foreach \t/\c [count=\n] in {inode bitmap/cDir!70, inode/cDir!70, dir entry/cDir!70, data/white, block bitmap/white, GDT/white, SB/white, {inode size, extent}/white} {
+     \node[box, fill=\c, minimum width=1.55cm, minimum height=0.8cm, text width=1.45cm] at (\n*1.7-1.7,0) {\textbf{\n}\\\t};
+  }
+  \draw[cBad, very thick, dashed] (4.25,-0.7) -- (4.25,0.7) node[above, text=cBad]{power failure};
+  \node[anchor=west] at (-0.8,-0.85) {the 8 block writes of \fld{creat} $+$ \fld{write("hi")}; green $=$ reached the disk};
+\end{tikzpicture}
+
+\vspace{3mm}
+\scriptsize
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Blocks that reached the disk & Resulting state \\
+\midrule
+1 only & inode marked used, no entry points to it: \textbf{leaked inode} \\
+1--3 (as in the figure) & the file exists with size 0: the written data is missing \\
+3 but not 2 (disk reordered the writes) & a directory entry points to an uninitialised inode: \textbf{garbage file} \\
+8 but not 5 (reordered) & the inode points to a block that the bitmap shows as free: the block can be given to a
+second file, \textbf{both files corrupt} \\
+5 but not 6, 7 & free counts disagree with the bitmap \\
+\bottomrule
+\end{tabularx}
+
+\vspace{2mm}
+\normalsize
+The disk writes one block at a time and may reorder writes in its cache. Without help, the only cure
+is a full scan by \fld{e2fsck} after every crash: minutes to hours on a large disk.
+\end{frame}
+
+% =====================================================================
+\begin{frame}{The solution: write-ahead logging}
+\centering
+\begin{tikzpicture}[font=\scriptsize]
+  \draw[->, thick] (0,0) -- (13.4,0) node[right]{time};
+  \foreach \x/\l/\c in {0.3/{1. write copies of all changed metadata blocks to the journal}/cJnl, 4.8/{2. write a commit block; wait until it is on disk}/cBad!40, 9.0/{3. checkpoint: write the blocks to their home locations}/cSB} {
+    \node[box, fill=\c, text width=3.9cm, anchor=south west] at (\x,0.25) {\l};
+  }
+  \draw[cBad, very thick] (8.85,-0.25) -- (8.85,1.6);
+  \node[text=cBad, above, align=center] at (8.85,1.6) {commit point: the operation is now durable};
+  \node[align=left, anchor=north west] at (0.3,-0.3) {crash here: no commit block\\$\Rightarrow$ transaction ignored;\\home blocks never changed};
+  \node[align=left, anchor=north west] at (10.0,-0.3) {crash here: commit block exists\\$\Rightarrow$ replay the copies from the journal};
+\end{tikzpicture}
+
+\vspace{6mm}
+\begin{itemize}\small
+  \item A \textbf{transaction} groups all metadata changes of one operation. After a crash it is applied either completely or not at all.
+  \item \textbf{Rule:} a home location is written only after the commit block of its transaction is on disk.
+  \item Recovery reads only the journal (a few MiB), so it takes seconds, independent of the disk size.
+  \item ext4 uses the JBD2 format. JBD2 logs whole \textbf{physical blocks}, not operations.
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Our design: synchronous, one operation per transaction}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\small
+\begin{itemize}
+  \item \textbf{Synchronous:} every metadata-changing operation (\fld{creat}, \fld{mkdir}, \fld{write} that allocates,
+        \fld{unlink}, \fld{rename}, \fld{truncate}, \fld{link}, \fld{symlink}) is one transaction, and the transaction is
+        committed \textbf{before the operation returns}.
+  \item After a successful return the change survives any crash.
+  \item \textbf{Ordered mode:} file data is not logged. Data blocks are written to their home location
+        \emph{before} the commit, so a committed inode never points to old data.
+  \item The kernel batches many operations into one transaction every 5 s. We do not: simpler, and durable at return, but slower.
+\end{itemize}
+\end{column}
+\begin{column}{0.47\textwidth}
+\centering
+\begin{tikzpicture}[font=\scriptsize, node distance=4mm]
+  \node[box, fill=cDir!50, text width=4.5cm] (a) {\textbf{1.} operation runs; metadata changes go to an in-memory transaction};
+  \node[box, fill=cData, text width=4.5cm, below=of a] (b) {\textbf{2.} data blocks $\to$ home locations; flush};
+  \node[box, fill=cJnl, text width=4.5cm, below=of b] (c) {\textbf{3.} descriptor $+$ metadata copies $\to$ journal; flush};
+  \node[box, fill=cBad!40, text width=4.5cm, below=of c] (d) {\textbf{4.} commit block $\to$ journal; flush};
+  \node[box, fill=white, text width=4.5cm, below=of d] (e) {\textbf{5.} return success to the caller};
+  \node[box, fill=cSB, text width=4.5cm, below=of e] (f) {\textbf{6.} later: checkpoint (Section 2.4)};
+  \foreach \u/\v in {a/b,b/c,c/d,d/e,e/f} \draw[ptr] (\u) -- (\v);
+\end{tikzpicture}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Where the journal is: inode 8}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\small
+\begin{itemize}
+  \item The journal is a normal file: inode 8 (\fld{s\_journal\_inum}), created by \fld{mkfs}, mapped by extents.
+  \item \textbf{Journal block $j$} $=$ logical block $j$ of inode 8, so its disk address is \fld{bmap(inode8, j)}.
+  \item Size fixed at \fld{mkfs} (\fld{-J size=}); 4 MiB $=$ 1024 blocks for a 64 MiB image.
+  \item \fld{s\_jnl\_blocks} in the superblock holds a copy of inode 8's \fld{i\_block}, in case inode 8 is damaged.
+  \item Journal block 0 is the \textbf{journal superblock}; blocks $\fld{s\_first} \dots \fld{s\_maxlen}-1$ form a circular log.
+\end{itemize}
+\begin{alertblock}{All JBD2 fields are big-endian}
+\small Example: \fld{c0 3b 39 98} is the magic \hex{C03B3998}.
+\end{alertblock}
+\end{column}
+\begin{column}{0.47\textwidth}
+\scriptsize
+\textbf{Journal superblock} (subset)\\[1mm]
+\begin{tabular}{@{}lll@{}}
+\toprule
+Off. & Field & Meaning \\
+\midrule
+\hex{00} & header & magic, type 4, seq \\
+\hex{0C} & \fld{s\_blocksize} & $= B$ \\
+\hex{10} & \fld{s\_maxlen} & blocks in journal \\
+\hex{14} & \fld{s\_first} & first log block (1) \\
+\hex{18} & \fld{s\_sequence} & seq.\ of oldest tx in log \\
+\hex{1C} & \fld{s\_start} & log start; \textbf{0 = empty} \\
+\hex{28} & \fld{s\_feature\_incompat} & tag format \\
+\hex{30} & \fld{s\_uuid} & journal UUID \\
+\hex{FC} & \fld{s\_checksum} & CRC32C \\
+\bottomrule
+\end{tabular}\\[2mm]
+\textbf{Real bytes} (journal block 0 of the test image):\\
+\fld{c03b3998 00000004 00000000 00001000}\\
+\fld{00000400 00000001 00000001 00000000}\\[1mm]
+magic, type 4, $B = 4096$, \fld{s\_maxlen} $= 1024$, \fld{s\_first} $= 1$, \fld{s\_sequence} $= 1$, \fld{s\_start} $= 0$ (empty).
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{The log: a circular sequence of transactions}
+\centering
+\begin{tikzpicture}
+  \strip[font=\tiny]{0}{0}{0.9}{1.0/{JSB\\blk 0}/cSB, 0.9/{T40\\cmt}/white, 1.1/{Desc\\T41}/cJnl, 0.9/{meta}/cJnl!50, 0.9/{meta}/cJnl!50, 0.9/{meta}/cJnl!50, 1.0/{Commit\\T41}/cBad!40, 1.1/{Desc\\T42}/cJnl, 0.9/{meta}/cJnl!50, 0.9/{meta}/cJnl!50, 1.0/{Commit\\T42}/cBad!40, 2.6/{free}/white}
+  \draw[ptr] (1.9+0.55,-0.45) node[below, font=\scriptsize, align=center]{tail: \fld{s\_start},\\\fld{s\_sequence} $= 41$} -- (1.9+0.55,0);
+  \draw[ptr] (11.0,-0.45) node[below, font=\scriptsize]{head: next write} -- (11.0,0);
+  \draw[->, black!50, thick] (13.6,0.95) to[out=165, in=15, looseness=0.35] node[above, font=\scriptsize]{wraps around to \fld{s\_first}} (1.5,0.95);
+\end{tikzpicture}
+
+\vspace{6mm}
+\begin{itemize}\small
+  \item Each transaction: one descriptor block, the copies of the metadata blocks it lists, one commit block.
+  \item Every transaction has a \textbf{sequence number} (transaction ID). Consecutive transactions have consecutive numbers.
+  \item The live log runs from the tail (\fld{s\_start}) to the head. Blocks before the tail belong to transactions
+        that were already checkpointed (T40) and are free.
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Descriptor block and tags}
+\centering
+\begin{tikzpicture}
+  \strip[font=\tiny]{0}{1.2}{0.85}{3.0/{header (12 B)\\magic \hex{C03B3998}\\type 1, seq 41}/cJnl, 2.2/{tag 0\\+ UUID (16 B)}/cExt, 1.6/{tag 1}/cExt, 1.6/{tag 2\\LAST\_TAG}/cExt, 3.6/{unused}/white, 1.4/{csum tail\\(4 B)}/cBad!25}
+  \node[font=\scriptsize, anchor=south] at (1.5,2.1) {journal block $j$};
+  \strip[font=\tiny]{0}{-0.2}{0.75}{2.6/{block $j{+}1$\\copy of home blk 2}/cJnl!50, 2.6/{block $j{+}2$\\copy of home blk 4}/cJnl!50, 2.6/{block $j{+}3$\\copy of home blk 4100}/cJnl!50, 2.6/{block $j{+}4$\\commit, seq 41}/cBad!40}
+  \draw[ptr] (4.1,1.2) -- (1.3,0.55);
+  \draw[ptr] (6.0,1.2) -- (3.9,0.55);
+  \draw[ptr] (7.6,1.2) -- (6.5,0.55);
+\end{tikzpicture}
+
+\vspace{3mm}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\scriptsize
+\textbf{Tag} (\fld{journal\_block\_tag3\_t}, with \fld{CSUM\_V3}, 16 bytes)\\[1mm]
+\begin{tabular}{@{}lll@{}}
+\toprule
+Off. & Field & Meaning \\
+\midrule
+0 & \fld{t\_blocknr} & home block number \\
+4 & \fld{t\_flags} & flags below \\
+8 & \fld{t\_blocknr\_high} & high 32 bits (64BIT) \\
+12 & \fld{t\_checksum} & CRC32C of the logged block \\
+\bottomrule
+\end{tabular}
+\end{column}
+\begin{column}{0.47\textwidth}
+\scriptsize
+\begin{tabular}{@{}lll@{}}
+\toprule
+Flag & Name & Meaning \\
+\midrule
+\hex{1} & \fld{ESCAPE} & first 4 bytes were the magic \\
+\hex{2} & \fld{SAME\_UUID} & no UUID after this tag \\
+\hex{8} & \fld{LAST\_TAG} & last tag of the descriptor \\
+\bottomrule
+\end{tabular}\\[2mm]
+\small
+The $i$-th tag describes the $i$-th block after the descriptor. The logged copies have no header;
+only the tag says where each copy belongs.
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Commit block and the completeness rule}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\scriptsize
+\textbf{Commit block} (\fld{commit\_header})\\[1mm]
+\begin{tabular}{@{}lll@{}}
+\toprule
+Off. & Field & Meaning \\
+\midrule
+\hex{00} & header & magic, type \textbf{2}, sequence \\
+\hex{0C} & \fld{h\_chksum\_type} & checksum type \\
+\hex{0D} & \fld{h\_chksum\_size} & checksum size \\
+\hex{10} & \fld{h\_chksum[0]} & CRC32C of this block \\
+\hex{30} & \fld{h\_commit\_sec} & commit time (s) \\
+\hex{38} & \fld{h\_commit\_nsec} & commit time (ns) \\
+\bottomrule
+\end{tabular}\\[3mm]
+\textbf{Block types} (\fld{h\_blocktype})\\[1mm]
+\begin{tabular}{@{}ll@{}}
+\toprule
+1 & descriptor \\
+2 & commit \\
+4 & journal superblock v2 \\
+5 & revoke \\
+\bottomrule
+\end{tabular}
+\end{column}
+\begin{column}{0.49\textwidth}
+\begin{block}{Completeness rule}
+\small A transaction is complete \textbf{if and only if} its commit block is in the log, at the expected position,
+with the expected sequence number and a correct checksum.
+\end{block}
+\vspace{2mm}
+\small
+\begin{itemize}
+  \item The commit block is one block. A disk writes one block atomically (it does not tear a 4 KiB write
+        on a 4 KiB-sector device; a checksum detects the case where it does).
+  \item Therefore the commit write is the \textbf{atomic switch} of the whole transaction.
+  \item The flush \emph{before} the commit block guarantees that the descriptor and the copies are already
+        on disk when the commit becomes visible.
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[fragile]{The transaction interface used by all operations}
+\begin{columns}[T]
+\begin{column}{0.52\textwidth}
+\begin{lstlisting}
+tx <- null        // the running transaction
+
+function tx_begin():
+    tx <- { tid: next_tid, blocks: map(), data: set() }
+
+// all metadata writes use this instead of write_block
+function tx_write_meta(blk, buf):
+    set_block_checksum(buf)      // 2.1
+    tx.blocks[blk] <- copy(buf)  // last version wins
+
+function tx_write_data(blk, buf):
+    write_block(blk, buf)        // home, unlogged
+    tx.data.add(blk)
+
+// metadata reads see the newest version
+function read_meta(blk):
+    if tx != null and blk in tx.blocks:
+        return tx.blocks[blk]
+    if blk in checkpoint_list:   // committed, not home
+        return checkpoint_list[blk]
+    return read_block(blk)
+\end{lstlisting}
+\end{column}
+\begin{column}{0.45\textwidth}
+\begin{lstlisting}
+function creat(path, mode):     // example
+    tx_begin()
+    (parent, name) <- split_last(path)
+    ino <- alloc_inode(parent, false)
+    init inode ino (mode, links 1, times)
+    dir_add(parent, name, ino, FILE)
+    tx_commit()                  // durable here
+    return ino
+\end{lstlisting}
+\vspace{2mm}
+\small
+\begin{itemize}
+  \item The layers of Part 1 do not change. Only the block layer changes: \fld{write\_block} of a metadata
+        block becomes \fld{tx\_write\_meta}.
+  \item A block changed several times in one operation (for example the inode-table block) is logged once,
+        in its final state.
+  \item If the operation fails half-way (\fld{-ENOSPC}), the transaction is dropped: nothing reached the disk.
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[fragile]{Commit in pseudocode}
+\begin{columns}[T]
+\begin{column}{0.56\textwidth}
+\begin{lstlisting}
+function tx_commit():
+    if tx.blocks is empty: tx <- null; return
+    ensure_space(len(tx.blocks) + 2)   // 2.4
+    flush()                  // ordered: data first
+    j <- head;  start <- j
+    desc <- new block: header(type 1, tx.tid)
+    j <- next(j)             // descriptor slot
+    for each (home, buf) in tx.blocks, index i:
+        copy <- buf;  flags <- 0
+        if be32(copy, 0) = 0xC03B3998:
+            be32(copy, 0) <- 0;  flags <- ESCAPE
+        if i > 0: flags <- flags or SAME_UUID
+        add tag(home, flags, csum(copy)) to desc
+        write_block(jmap(j), copy);  j <- next(j)
+    mark last tag LAST_TAG; set desc tail csum
+    write_block(jmap(start), desc)
+    flush()                  // barrier 1
+    write_block(jmap(j), commit block(tx.tid))
+    flush()                  // barrier 2: durable
+    head <- next(j)
+    if jsb.s_start = 0:      // log was empty
+        jsb.s_start <- start; jsb.s_sequence <- tx.tid
+        write journal superblock; flush()
+    move tx.blocks into checkpoint_list
+    next_tid <- tx.tid + 1;  tx <- null
+\end{lstlisting}
+\end{column}
+\begin{column}{0.41\textwidth}
+\small
+\fld{jmap(j)} $=$ \fld{bmap(inode 8, j)}: journal block to disk block.\\
+\fld{next(j)} $= j + 1$, or \fld{s\_first} after \fld{s\_maxlen} $- 1$.\\
+\fld{flush()} $=$ \fld{fsync} on the image file.\\[2mm]
+One descriptor holds $\lfloor (B - 32) / 16 \rfloor = 254$ tags; a larger transaction uses more descriptors.\\[2mm]
+\textbf{Why escape?} Recovery identifies journal blocks by the magic number. A logged block that starts with
+\hex{C03B3998} would look like one. Its first 4 bytes are zeroed in the log and restored at replay.
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Example: the log after \fld{creat("/docs/a.txt")}}
+\centering
+\begin{tikzpicture}
+  \strip[font=\tiny]{0}{0}{1.0}{1.6/{Descriptor\\T57\\5 tags}/cJnl, 1.6/{copy of\\SB block\\(home 0)}/cSB!60, 1.6/{copy of\\GDT\\(home 1)}/cSB!60, 1.6/{copy of\\inode bitmap\\(home 3)}/cBmp, 1.8/{copy of\\inode table blk\\(home 135)}/cItab, 1.8/{copy of\\dir block\\(home 2139)}/cDir, 1.6/{Commit\\T57}/cBad!40}
+  \node[font=\scriptsize, anchor=north west, text width=13cm] at (0,-0.15) {(home block numbers are illustrative)};
+\end{tikzpicture}
+
+\vspace{3mm}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\small
+\begin{itemize}
+  \item 7 journal blocks for 5 changed metadata blocks.
+  \item The new inode and the parent inode (\fld{mtime}) are often in the \textbf{same} inode-table block: logged once.
+  \item No data block in the log (ordered mode). An empty file has no data block at all.
+\end{itemize}
+\end{column}
+\begin{column}{0.47\textwidth}
+\small
+\textbf{Check with the reference tool:}\\[1mm]
+\scriptsize
+\texttt{debugfs -R "logdump -a" test.img}\\[1mm]
+\small
+prints each descriptor, the home block of every tag, and each commit block with its sequence number.
+Our log must be accepted by it, and by \fld{e2fsck}, which replays the journal itself.
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{A hazard: replaying an old copy over a reused block}
+\begin{columns}[T]
+\begin{column}{0.52\textwidth}
+\small
+\textbf{Sequence}
+\begin{enumerate}
+  \item T10 logs block 500 (a directory block).
+  \item T11 deletes the directory; block 500 is free.
+  \item Block 500 is allocated to a regular file; the file's \emph{data} is written to block 500 (not logged).
+  \item Crash before T10 and T11 are checkpointed.
+  \item Replay writes T10's copy of block 500 $\Rightarrow$ \alert{the file data is overwritten}.
+\end{enumerate}
+\end{column}
+\begin{column}{0.45\textwidth}
+\small
+\textbf{Two known solutions}
+\begin{itemize}
+  \item \textbf{Revoke records} (JBD2, block type 5): T11 records ``do not replay block 500 from transactions $\le$ 11''.
+  \item \textbf{Quarantine} (our baseline): a block freed by transaction $T$ is not given out again until $T$ is
+        checkpointed. Then no live log copy of it exists.
+\end{itemize}
+\vspace{1mm}
+We implement the quarantine (a small in-memory set of block numbers, checked by \fld{alloc\_blocks}).
+Revoke records are a stretch goal; recovery parses them in any case (Section 2.5), so logs written by Linux
+are replayed correctly.
+\end{column}
+\end{columns}
+\end{frame}

@@ -1,0 +1,360 @@
+\section{1.1 Metadata and Disk Layout}
+
+% =====================================================================
+\begin{frame}{The disk is divided into block groups}
+\centering
+\begin{tikzpicture}
+  % whole disk
+  \strip{0}{2.2}{0.8}{1.0/{boot\\1024 B}/cData, 3.2/{Block group 0}/cSB!40, 3.2/{Block group 1}/cBmp!40, 3.2/{Block group 2}/cItab!40, 1.2/{\dots}/white, 1.8/{group $N{-}1$\\(may be short)}/cData}
+  \draw[decorate,decoration={brace,amplitude=4pt,mirror}] (1.0,2.15) -- (4.2,2.15) node[midway,below=5pt,font=\scriptsize] {$\fld{s\_blocks\_per\_group}$ blocks};
+  \node[font=\scriptsize, anchor=south west] (lab) at (0.6,3.25) {byte 1024: primary superblock};
+  \draw[->, black!60] (lab.south west) -- (1.0,3.0);
+  % zoom on group 0
+  \draw[dashed, black!50] (1.0,2.2) -- (0,0.9);
+  \draw[dashed, black!50] (4.2,2.2) -- (13.6,0.9);
+  \strip{0}{0.1}{0.8}{1.4/{Superblock}/cSB, 1.5/{Group\\descriptors}/cSB, 1.4/{Block\\bitmap}/cBmp, 1.4/{Inode\\bitmap}/cBmp, 2.6/{Inode table}/cItab, 5.3/{Data blocks}/cData}
+  \node[font=\scriptsize, text=black!70] at (2.15,-0.25) {only in backup groups};
+  \draw[black!50] (0.05,-0.08) -- (2.85,-0.08);
+  \node[font=\scriptsize, text=black!70] at (8.25,-0.25) {in every group};
+  \draw[black!50] (2.95,-0.08) -- (13.55,-0.08);
+\end{tikzpicture}
+
+\vspace{3mm}
+\begin{itemize}\small
+  \item \textbf{Locality:} an inode, its data, and the files of the same directory are kept in one group.
+  \item \textbf{Bounded metadata:} one bitmap block of $B$ bytes has $8B$ bits, so a group has at most
+        $8B$ blocks. With $B = 4096$: $32\,768$ blocks $= 128$ MiB per group.
+  \item The first 1024 bytes of the disk are not used by ext4 (boot loader, partition table).
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Geometry: every position is computed from the superblock}
+\begin{columns}[T]
+\begin{column}{0.5\textwidth}
+\small
+\begin{align*}
+B &= 1024 \ll \fld{s\_log\_block\_size}\\
+\mathit{bpg} &= \fld{s\_blocks\_per\_group}\ \ (= 8B)\\
+\mathit{groups} &= \left\lceil \frac{\fld{s\_blocks\_count} - \fld{s\_first\_data\_block}}{\mathit{bpg}} \right\rceil\\
+\mathit{first\_block}(g) &= \fld{s\_first\_data\_block} + g \cdot \mathit{bpg}\\
+\mathit{itable\_blocks} &= \frac{\fld{s\_inodes\_per\_group} \cdot \fld{s\_inode\_size}}{B}
+\end{align*}
+\scriptsize
+\fld{s\_first\_data\_block} is 1 when $B = 1024$ (block 0 is the boot area), else 0
+(block 0 holds both the boot area and the superblock).
+\end{column}
+\begin{column}{0.48\textwidth}
+\scriptsize
+\textbf{Example:} 512 MiB image, $B = 4096$, classic layout (values computed; \fld{dumpe2fs} gives the exact ones).\\[1mm]
+\begin{tabular}{@{}lr@{}}
+\toprule
+\fld{s\_blocks\_count} & 131\,072 \\
+\fld{s\_blocks\_per\_group} & 32\,768 \\
+groups & 4 \\
+\fld{s\_inodes\_per\_group} & 8\,192 \\
+\fld{s\_inode\_size} & 256 \\
+inode table per group & 512 blocks \\
+\bottomrule
+\end{tabular}\\[2mm]
+\begin{tabular}{@{}lll@{}}
+\toprule
+Group & Blocks & Contents at start \\
+\midrule
+0 & 0--32\,767 & SB, GDT, bitmaps, itable \\
+1 & 32\,768--65\,535 & SB, GDT backup, \dots \\
+2 & 65\,536--98\,303 & bitmaps, itable \\
+3 & 98\,304--131\,071 & SB, GDT backup, \dots \\
+\bottomrule
+\end{tabular}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{The superblock: location and key fields}
+\begin{columns}[T]
+\begin{column}{0.56\textwidth}
+\scriptsize
+\begin{tabular}{@{}lll@{}}
+\toprule
+Offset & Field & Use in our code \\
+\midrule
+\hex{00} & \fld{s\_inodes\_count} & total inodes \\
+\hex{04} & \fld{s\_blocks\_count\_lo} & total blocks \\
+\hex{0C} & \fld{s\_free\_blocks\_count\_lo} & free-space summary \\
+\hex{10} & \fld{s\_free\_inodes\_count} & free-inode summary \\
+\hex{14} & \fld{s\_first\_data\_block} & start of group 0 \\
+\hex{18} & \fld{s\_log\_block\_size} & $B = 1024 \ll$ value \\
+\hex{20} & \fld{s\_blocks\_per\_group} & group size \\
+\hex{28} & \fld{s\_inodes\_per\_group} & inode $\to$ group \\
+\hex{38} & \fld{s\_magic} & must be \hex{EF53} \\
+\hex{3A} & \fld{s\_state} & 1 = clean, 2 = errors \\
+\hex{58} & \fld{s\_inode\_size} & 256 \\
+\hex{5A} & \fld{s\_block\_group\_nr} & group of this copy \\
+\hex{5C}--\hex{64} & \fld{s\_feature\_*} & compat / incompat / ro \\
+\hex{68} & \fld{s\_uuid[16]} & checksum seed \\
+\hex{E0} & \fld{s\_journal\_inum} & journal inode (8) \\
+\hex{E8} & \fld{s\_last\_orphan} & orphan list head \\
+\hex{3FC} & \fld{s\_checksum} & CRC32C (Part 2) \\
+\bottomrule
+\end{tabular}
+\end{column}
+\begin{column}{0.42\textwidth}
+\begin{itemize}\small
+  \item 1024 bytes long.
+  \item The primary copy is \textbf{always at byte 1024}, independent of $B$.
+  \item With $B = 4096$ it is inside block 0. With $B = 1024$ it is block 1.
+  \item Backup copies: at the first block of some groups (Section 2.1). Only the geometry
+        fields of a backup are reliable; the free counts are old.
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[fragile]{Mount step 1: read and validate the superblock}
+\begin{columns}[T]
+\begin{column}{0.56\textwidth}
+\begin{lstlisting}
+function load_superblock(img):
+    sb <- read_bytes(img, offset = 1024, n = 1024)
+    if le16(sb, 0x38) != 0xEF53:
+        return error("not ext4")          // -> 2.1 restore
+    if sb.s_log_block_size > 6:
+        return error("bad block size")
+    B <- 1024 << sb.s_log_block_size
+    if sb.s_blocks_per_group = 0 or
+       sb.s_blocks_per_group > 8 * B:
+        return error("bad geometry")
+    if sb.s_inode_size < 128 or
+       sb.s_inode_size not power of 2:
+        return error("bad inode size")
+    if (sb.s_feature_incompat and not SUPPORTED_INCOMPAT) != 0:
+        return error("unsupported feature")
+    if (sb.s_feature_ro_compat and not SUPPORTED_RO) != 0:
+        read_only <- true
+    if has_feature(metadata_csum):
+        verify_sb_checksum(sb)            // -> 2.1
+    return sb
+\end{lstlisting}
+\end{column}
+\begin{column}{0.4\textwidth}
+\small
+\textbf{Three feature classes}\\[1mm]
+\scriptsize
+\begin{tabular}{@{}p{1.3cm}p{2.9cm}@{}}
+\toprule
+Class & Unknown bit means \\
+\midrule
+compat & safe to read and write $\Rightarrow$ continue \\
+ro\_compat & safe to read only $\Rightarrow$ mount read-only \\
+incompat & cannot even read $\Rightarrow$ refuse \\
+\bottomrule
+\end{tabular}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{The group descriptor table (GDT)}
+\centering
+\begin{tikzpicture}
+  \strip{0}{2.0}{0.7}{1.2/{SB\\block 0}/cSB, 1.8/{GDT\\block 1}/cSB, 1.3/{bbitmap}/cBmp, 1.3/{ibitmap}/cBmp, 2.4/{inode table}/cItab, 1.6/{data \dots}/cData}
+  % zoom on GDT
+  \draw[dashed, black!50] (1.2,2.0) -- (0,1.2);
+  \draw[dashed, black!50] (3.0,2.0) -- (9.6,1.2);
+  \strip{0}{0.5}{0.7}{2.4/{desc[0]\\32 bytes}/cSB!70, 2.4/{desc[1]}/cSB!50, 2.4/{desc[2]}/cSB!70, 2.4/{desc[3]}/cSB!50}
+  % zoom on desc[1]
+  \draw[dashed, black!50] (2.4,0.5) -- (0,-0.3);
+  \draw[dashed, black!50] (4.8,0.5) -- (13.6,-0.3);
+  \strip[font=\tiny]{0}{-1.0}{0.75}{1.7/{block bitmap\\location\\4 B}/cBmp, 1.7/{inode bitmap\\location\\4 B}/cBmp, 1.7/{inode table\\location\\4 B}/cItab, 1.2/{free\\blocks\\2 B}/white, 1.2/{free\\inodes\\2 B}/white, 1.2/{used\\dirs\\2 B}/white, 1.0/{flags\\2 B}/white, 2.6/{bitmap checksums\\itable\_unused\\12 B}/white, 1.3/{descriptor\\checksum\\2 B}/cBad!30}
+\end{tikzpicture}
+
+\vspace{2mm}
+\small
+\begin{itemize}
+  \item The GDT starts in block $\fld{s\_first\_data\_block} + 1$. One descriptor per group, for \emph{all} groups.
+  \item Descriptor size: 32 bytes (no \fld{64bit} feature). Offset of descriptor $g$:
+        $(\fld{s\_first\_data\_block}+1)\cdot B + 32g$.
+  \item The descriptor holds the \textbf{location} of the bitmaps and the inode table, and the per-group free counts.
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}[fragile]{Reading group descriptors}
+\begin{columns}[T]
+\begin{column}{0.55\textwidth}
+\begin{lstlisting}
+function load_gdt(sb):
+    gdt_block <- sb.s_first_data_block + 1
+    n_groups  <- ceil((sb.s_blocks_count
+                       - sb.s_first_data_block)
+                      / sb.s_blocks_per_group)
+    size      <- 32 * n_groups
+    raw       <- read_bytes(gdt_block * B, size)
+    for g <- 0 to n_groups - 1:
+        d <- raw[32*g .. 32*g + 31]
+        gd[g].block_bitmap <- le32(d, 0x00)
+        gd[g].inode_bitmap <- le32(d, 0x04)
+        gd[g].inode_table  <- le32(d, 0x08)
+        gd[g].free_blocks  <- le16(d, 0x0C)
+        gd[g].free_inodes  <- le16(d, 0x0E)
+        gd[g].used_dirs    <- le16(d, 0x10)
+        gd[g].flags        <- le16(d, 0x12)
+    return gd
+
+function write_gd(g):     // after any change
+    write_bytes(gdt_block*B + 32*g, encode(gd[g]))
+\end{lstlisting}
+\end{column}
+\begin{column}{0.42\textwidth}
+\begin{block}{Note}
+\small Never compute the position of a bitmap or of an inode table from the group number.
+Always read it from the descriptor.
+\end{block}
+\vspace{2mm}
+\small
+\footnotesize
+\textbf{Reason:} the format does not fix where these structures are inside a group.
+\begin{itemize}
+  \item Only backup groups start with an SB and GDT copy, so the offset of the bitmaps differs between groups.
+  \item \fld{mkfs} chooses the placement. With \fld{flex\_bg}, the bitmap of group 5 can be in group 0.
+  \item The descriptor records the real location, so code that follows it works for every layout.
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{The inode: 256 bytes on disk}
+\centering
+\begin{tikzpicture}
+  \strip{0}{1.8}{0.75}{7.0/{base fields (same layout as ext2)\\bytes 0--127}/cItab, 1.9/{extra fields\\128--159}/cItab!60, 5.0/{in-inode extended attributes\\160--255}/cData}
+  \draw[dashed, black!50] (0,1.8) -- (0,1.05);
+  \draw[dashed, black!50] (7.0,1.8) -- (13.9,1.05);
+  \strip[font=\tiny]{0}{0.3}{0.75}{0.8/{mode\\2}/cItab!50, 0.7/{uid\\2}/white, 1.0/{size\_lo\\4}/cItab!50, 1.9/{a/c/m/dtime\\16}/white, 0.7/{gid\\2}/white, 0.9/{links\\2}/cItab!50, 1.0/{blocks\\4}/cItab!50, 0.9/{flags\\4}/cItab!50, 0.6/{osd1\\4}/white, 2.4/{\fld{i\_block[15]}\\60 bytes}/cExt, 0.7/{gen\\4}/white, 0.7/{acl\\4}/white, 0.9/{size\_hi\\4}/cItab!50, 0.7/{osd2\\12}/white}
+\end{tikzpicture}
+
+\vspace{2mm}
+\scriptsize
+\begin{tabular}{@{}lllp{6.4cm}@{}}
+\toprule
+Offset & Field & Size & Meaning \\
+\midrule
+\hex{00} & \fld{i\_mode} & 2 & file type (4 bits) and permissions (12 bits) \\
+\hex{04}, \hex{6C} & \fld{i\_size\_lo}, \fld{i\_size\_high} & 4+4 & 64-bit logical file size in bytes \\
+\hex{08}--\hex{14} & \fld{i\_atime, i\_ctime, i\_mtime, i\_dtime} & 4 each & times; \fld{i\_dtime} is the next orphan in an orphan inode \\
+\hex{1A} & \fld{i\_links\_count} & 2 & number of directory entries that point to this inode \\
+\hex{1C} & \fld{i\_blocks\_lo} & 4 & space used, in 512-byte units (includes extent tree blocks) \\
+\hex{20} & \fld{i\_flags} & 4 & for example, bit 19 (\hex{80000}) set means \fld{i\_block} contains the root node of an extent tree \\
+\hex{28} & \fld{i\_block} & 60 & extent tree root, or the target of a short symlink \\
+\hex{7C}, \hex{82} & \fld{l\_i\_checksum\_lo, i\_checksum\_hi} & 2+2 & CRC32C of the inode (Part 2) \\
+\bottomrule
+\end{tabular}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Reserved inodes}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\small
+\begin{tabular}{@{}rl@{}}
+\toprule
+Inode & Purpose \\
+\midrule
+0 & does not exist; ``unused'' in a dir entry \\
+1 & bad-blocks list \\
+\textbf{2} & \textbf{root directory /} \\
+3, 4 & user / group quota \\
+5, 6 & boot loader, undelete \\
+7 & reserved GDT blocks (resize) \\
+\textbf{8} & \textbf{journal} \\
+9, 10 & reserved \\
+\textbf{11} & \textbf{lost+found} (\fld{s\_first\_ino}) \\
+\bottomrule
+\end{tabular}
+\end{column}
+\begin{column}{0.48\textwidth}
+\small
+\begin{itemize}
+  \item Inode numbers start at 1, not at 0. Inode 0 in a directory entry marks the entry as unused.
+  \item Inodes 1--10 sit in group 0 and are marked in use by \fld{mkfs}, whether or not the feature that needs them is enabled.
+  \item New files get inode numbers $\ge \fld{s\_first\_ino}$ (usually 11).
+  \item The path walk starts at inode 2 (1.4); the journal is read from inode 8 (2.3).
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Locating inode $n$ on disk}
+\begin{columns}[T]
+\begin{column}{0.47\textwidth}
+\small
+\begin{align*}
+\mathit{group} &= \left\lfloor \frac{n-1}{\fld{s\_inodes\_per\_group}} \right\rfloor\\[1mm]
+\mathit{index} &= (n-1) \bmod \fld{s\_inodes\_per\_group}\\[1mm]
+\mathit{byte} &= \mathit{index} \times \fld{s\_inode\_size}\\[1mm]
+\mathit{block} &= \mathit{gd[group]}.\fld{inode\_table} + \left\lfloor \frac{\mathit{byte}}{B} \right\rfloor\\[1mm]
+\mathit{offset} &= \mathit{byte} \bmod B
+\end{align*}
+\scriptsize
+\textbf{Example} (512 MiB geometry: 8\,192 inodes per group, 256-byte inodes, inode table of group 1 at block 32\,772):\\
+inode $n = 8\,200$:\\
+group $= \left\lfloor \frac{8\,199}{8\,192} \right\rfloor = 1$, \ index $= 7$\\
+byte $= 7 \times 256 = 1\,792$\\
+block $= 32\,772 + 0 = 32\,772$, \ offset $= 1\,792$
+\end{column}
+\begin{column}{0.5\textwidth}
+\centering
+\begin{tikzpicture}[font=\scriptsize]
+  \node[box, fill=white] (n) at (0,3.2) {inode number $n = 8200$};
+  \node[box, fill=cSB] (gd) at (0,2.2) {GDT: \fld{desc[1].bg\_inode\_table} $= 32772$};
+  \draw[ptr] (n) -- node[right]{group 1} (gd);
+  % inode table of group 1
+  \foreach \i in {0,...,7} {
+     \node[draw, fill=cItab!40, minimum width=0.55cm, minimum height=0.45cm, inner sep=0pt] (t\i) at (-1.95+\i*0.56,1.0) {\tiny\i};
+  }
+  \node[draw, fill=cItab!40, minimum width=0.9cm, minimum height=0.45cm] at (2.95,1.0) {\tiny\dots};
+  \draw[hl] (t7.south west) rectangle (t7.north east);
+  \node[anchor=east] at (-2.3,1.0) {block 32772};
+  \draw[ptr] (gd) -- (t0.north);
+  \draw[decorate,decoration={brace,amplitude=3pt,mirror}] (-2.22,0.7) -- (2.25,0.7) node[midway,below=4pt] {16 inodes $\times$ 256 B $=$ 4096 B};
+  \node[box, fill=cItab, text width=4.6cm] (ino) at (0,-0.6) {bytes 1792--2047 of block 32772\\$=$ inode 8200 (index 7)};
+  \draw[ptr] (t7.south) -- (ino.north -| t7.south);
+\end{tikzpicture}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Inode access}
+\begin{columns}[T]
+\begin{column}{0.55\textwidth}
+\small
+\textbf{\fld{inode\_location(n)}}\\
+Applies the formulas of the previous slide and returns the pair (block number, byte offset in that block).\\[3mm]
+\textbf{\fld{read\_inode(n)}}\\
+Reads the block that contains inode $n$, takes the \fld{s\_inode\_size} bytes at the offset and decodes
+the fields (mode, size, links, times, flags, \fld{i\_block}). With \fld{metadata\_csum}, it first verifies
+the inode checksum (Section 2.1).\\[3mm]
+\textbf{\fld{write\_inode(n, inode)}}\\
+Read--modify--write: reads the whole block, replaces only the bytes of inode $n$, sets its checksum, and
+writes the block back. The other inodes in the same block are not changed.
+\end{column}
+\begin{column}{0.42\textwidth}
+\centering
+\begin{tikzpicture}[font=\scriptsize]
+  \foreach \i in {0,...,15} {
+    \pgfmathsetmacro{\yy}{-\i*0.33}
+    \node[draw, fill=cItab!35, minimum width=3.2cm, minimum height=0.33cm, inner sep=0pt, font=\tiny] (s\i) at (0,\yy) {inode slot \i};
+  }
+  \node[draw, fill=cBad!35, minimum width=3.2cm, minimum height=0.33cm, inner sep=0pt, font=\tiny] at (0,-7*0.33) {inode 8200 (rewritten)};
+  \node[anchor=south] at (0,0.25) {one 4 KiB inode-table block};
+  \draw[decorate,decoration={brace,amplitude=3pt}] (1.7,0.16) -- (1.7,-5.11) node[midway,right=4pt,align=left] {16 inodes\\$\times$ 256 B};
+\end{tikzpicture}
+\end{column}
+\end{columns}
+\end{frame}
+

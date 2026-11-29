@@ -1,0 +1,112 @@
+% =====================================================================
+\begin{frame}{Outline}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\textbf{Part 1 --- Core features}
+\begin{enumerate}
+  \item[1.1] Metadata and disk layout
+  \item[1.2] Space allocation
+  \item[1.3] Extent-based block mapping
+  \item[1.4] Directories and path resolution
+\end{enumerate}
+\end{column}
+\begin{column}{0.48\textwidth}
+\textbf{Part 2 --- Reliability and recovery}
+\begin{enumerate}
+  \item[2.1] Metadata duplication and checksums
+  \item[2.2] Bitmap-guided backup
+  \item[2.3] Synchronous metadata journaling
+  \item[2.4] Checkpointing
+  \item[2.5] Crash recovery
+\end{enumerate}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Feature set: in scope and out of scope}
+\scriptsize
+\begin{columns}[T]
+\begin{column}{0.49\textwidth}
+\textbf{Supported}\\[1mm]
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Feature flag & What it means for our code \\
+\midrule
+\fld{sparse\_super} & Backups of SB and GDT only in some groups \\
+\fld{filetype} & Directory entries store the file type \\
+\fld{extent} & Files are mapped by extent trees \\
+\fld{large\_file}, \fld{huge\_file} & 64-bit file size, 48-bit block count \\
+\fld{dir\_nlink}, \fld{extra\_isize} & Link-count rule, 256-byte inodes \\
+\fld{has\_journal} & JBD2 journal in inode 8 (Part 2) \\
+\fld{metadata\_csum} & CRC32C on all metadata (Part 2) \\
+\bottomrule
+\end{tabularx}
+\end{column}
+\begin{column}{0.49\textwidth}
+\textbf{Not supported (disabled at \fld{mkfs})}\\[1mm]
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+Feature flag & Reason \\
+\midrule
+\fld{dir\_index} (htree) & Linear directories only \\
+\fld{flex\_bg}, \fld{meta\_bg} & Classic per-group layout is simpler \\
+\fld{64bit} & 32-byte descriptors, 32-bit block numbers \\
+\fld{inline\_data} & Small files use a normal block \\
+\fld{bigalloc}, \fld{encrypt}, \fld{casefold} & Outside the project scope \\
+\fld{fast\_commit} & Only full JBD2 transactions \\
+delayed allocation & Blocks are allocated at \fld{write} time \\
+\bottomrule
+\end{tabularx}
+\end{column}
+\end{columns}
+\vspace{3mm}
+\normalsize
+Rule from the superblock: an unknown \textbf{incompat} bit $\Rightarrow$ refuse to mount;
+an unknown \textbf{ro\_compat} bit $\Rightarrow$ mount read-only; an unknown \textbf{compat} bit
+$\Rightarrow$ continue.
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Software architecture: seven layers}
+\centering
+\begin{tikzpicture}
+  \node[lay=cKw!12]   (L7) at (0,0)    {\textbf{Interface}: \fld{ls, cat, stat, mkdir, write, rm, ln, mv, backup}};
+  \node[lay=cDir!50]  (L6) at (0,-0.75) {\textbf{Path layer}: \fld{namei}, symbolic links, hard links};
+  \node[lay=cDir!80]  (L5) at (0,-1.5) {\textbf{Directory layer}: find entry, add entry, remove entry};
+  \node[lay=cExt]     (L4) at (0,-2.25) {\textbf{File layer}: logical$\to$physical map, extent insert/remove, read/write};
+  \node[lay=cBmp]     (L3) at (0,-3.0) {\textbf{Allocation layer}: bitmaps, allocate/free inodes and blocks, free counts};
+  \node[lay=cSB]      (L2) at (0,-3.75) {\textbf{Metadata layer}: superblock, group descriptors, inodes, CRC32C};
+  \node[lay=cJnl]     (L1) at (0,-4.5) {\textbf{Block layer}: \fld{read\_block}, \fld{write\_block}, transactions (journal)};
+  \node[draw, fill=cData, minimum width=8.2cm, minimum height=5mm, font=\scriptsize] (D) at (0,-5.2) {disk image file};
+  \foreach \a/\b in {L7/L6,L6/L5,L5/L4,L4/L3,L3/L2,L2/L1,L1/D}
+     \draw[->, black!50] (\a.south) -- (\b.north);
+  % mapping to the outline
+  \begin{scope}[font=\scriptsize, text=black!75]
+  \draw[decorate,decoration={brace,amplitude=4pt}] (4.25,-0.45) -- (4.25,-1.8) node[midway,right=5pt,align=left] {1.4 Directories\\and paths};
+  \draw[decorate,decoration={brace,amplitude=4pt}] (4.25,-1.95) -- (4.25,-2.55) node[midway,right=5pt] {1.3 Extents};
+  \draw[decorate,decoration={brace,amplitude=4pt}] (4.25,-2.7) -- (4.25,-3.3) node[midway,right=5pt] {1.2 Allocation};
+  \draw[decorate,decoration={brace,amplitude=4pt}] (4.25,-3.45) -- (4.25,-4.05) node[midway,right=5pt] {1.1 Layout, 2.1 CRC32C};
+  \draw[decorate,decoration={brace,amplitude=4pt}] (4.25,-4.2) -- (4.25,-4.8) node[midway,right=5pt] {2.3 Journal, 2.4 Checkpoint};
+  \end{scope}
+  \node[draw, dashed, rounded corners, fill=cBad!10, text width=2.6cm, font=\scriptsize, align=center]
+     at (-6.0,-2.6) {\textbf{Mount-time tools}\\[1mm] 2.1 superblock restore\\ 2.5 journal replay\\ 2.5 orphan cleanup\\ 2.2 bitmap backup};
+\end{tikzpicture}
+
+\vspace{1mm}
+\scriptsize Each layer calls only the layer directly below it.
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Conventions used in the rest of the talk}
+\textbf{Units and addresses}
+\begin{itemize}
+  \item Block size $B$ (4096 bytes unless stated). Sector = 512 bytes. Different units.
+  \item Block $b$ starts at byte $b \times B$ of the image.
+  \item All ext4 integers are \textbf{little-endian}: bytes \fld{53 EF} $=$ \hex{EF53}.
+        \alert{Exception: the journal (JBD2) is big-endian.}
+  \item Values that grew past 32 bits are split:
+        $\mathit{value} = (\fld{x\_hi} \ll 32)\ |\ \fld{x\_lo}$.
+\end{itemize}
+\end{frame}
+

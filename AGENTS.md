@@ -6,12 +6,26 @@ Instructions for everyone (people and AI agents) who writes code in this reposit
 
 An ext4 file system implemented in user space with FUSE (libfuse 3). It reads and writes an ext4
 image file that is created by `mkfs.ext4`, and the result must stay a valid ext4 image for the
-e2fsprogs tools. The design follows the presentation (`DSTN ppt`): Part 1 (layout, allocation,
+e2fsprogs tools. The design follows the presentation: Part 1 (layout, allocation,
 extents, directories) and Part 2 (checksums and backups, bitmap backup, journaling, checkpointing,
 crash recovery).
 
+- The presentation: `docs/presentation/ext4_presentation.pdf` (LaTeX source in the same folder).
 - Background on FUSE and the debugging workflow: `docs/fuse-book/`.
 - Repository layout and milestones: `docs/PLAN.md`.
+
+### The presentation is the specification
+
+- **Always implement what the presentation describes**: the same on-disk structures, the same
+  algorithms, the same order of steps, the same design choices (for example: linear directories,
+  extent depth at most 1, one operation per transaction, quarantine of freed blocks instead of
+  revoke records, the mount sequence of Section 2.5).
+- Do not add features, optimisations or alternative algorithms that the presentation does not
+  describe.
+- If the presentation does not cover a detail, follow the ext4 documentation and the behaviour of
+  `e2fsck`/`debugfs`, and write in a comment which source the code follows.
+- If the code must differ from the presentation, discuss it first and note the reason in a comment
+  and in `docs/PLAN.md`.
 
 ## 2. Language and build
 
@@ -52,6 +66,41 @@ crash recovery).
 - A function that fails leaves the in-memory state as it was, or the open transaction is aborted.
 
 ## 6. Style
+
+### Write simple, undergraduate-level code
+
+The code must be easy to read for a student who knows basic C and has seen the presentation.
+
+- **One step per line.** Do not combine several operations in one expression. Compute
+  intermediate values in named local variables, in the same order as the steps in the presentation.
+- No clever tricks: no nested ternary operators, no assignments inside conditions, no comma
+  operators, no pointer arithmetic chains, no macros that hide control flow, no function pointers
+  unless an interface needs them (FUSE callbacks, `dir_iterate`).
+- Prefer plain `if`/`for`/`while` with clear conditions over compact expressions.
+- Short functions that do one thing. If a function needs more than about 50 lines, split it into
+  steps with descriptive names.
+- Use basic principles only: arrays, structs, loops, functions. No external libraries apart from
+  libfuse, no generic data structures that are not needed.
+
+Example. Not like this:
+
+```c
+blk = le32(gd[(ino - 1) / ipg].bg_inode_table_lo) + ((ino - 1) % ipg) * isz / B;
+```
+
+But like this (presentation, "Locating inode n on disk"):
+
+```c
+uint32_t index_total = ino - 1;
+uint32_t group = index_total / inodes_per_group;
+uint32_t index = index_total % inodes_per_group;
+uint32_t byte_offset = index * inode_size;
+uint32_t table_start = gd_inode_table(fs, group);
+uint32_t block = table_start + byte_offset / block_size;
+uint32_t offset_in_block = byte_offset % block_size;
+```
+
+### Formatting and names
 
 - 4-space indentation, no tabs, lines up to 100 characters, braces on the same line
   (`if (x) {`), and also around one-line bodies.

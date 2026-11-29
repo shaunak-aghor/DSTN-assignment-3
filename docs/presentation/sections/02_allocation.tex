@@ -1,0 +1,154 @@
+\section{1.2 Space Allocation}
+
+% =====================================================================
+\begin{frame}{Bitmap bits map to blocks and inodes}
+\centering
+\begin{tikzpicture}[b/.style={draw, minimum width=6mm, minimum height=6mm, inner sep=0pt, font=\ttfamily\scriptsize}]
+  % block bitmap
+  \node[font=\small\bfseries, anchor=west] at (-0.3,3.0) {Block bitmap of group $g$};
+  \foreach \v/\c [count=\i from 0] in {1/cBmp,1/cBmp,1/cBmp,1/cBmp,1/cBmp,1/cBmp,0/white,1/cBmp} {
+     \node[b, fill=\c] (bb\i) at (\i*0.62,2.3) {\v};
+  }
+  \node[font=\scriptsize] at (5.3,2.3) {\dots};
+  \node[font=\scriptsize, anchor=west] at (5.7,2.3) {bit $i$ $\leftrightarrow$ block $\mathit{first\_block}(g) + i$};
+  \foreach \i in {0,...,7} \draw[->, black!40] (bb\i.south) -- ++(0,-0.35);
+  \strip[font=\tiny]{-0.31}{1.05}{0.55}{0.62/{SB}/cSB, 0.62/{GDT}/cSB, 0.62/{bbm}/cBmp, 0.62/{ibm}/cBmp, 0.62/{itab}/cItab, 0.62/{itab}/cItab, 0.62/{free}/white, 0.62/{data}/cData}
+  \node[font=\scriptsize, text=black!70, anchor=west] at (5.7,1.3) {the group's own metadata is marked in use};
+  % inode bitmap
+  \node[font=\small\bfseries, anchor=west] at (-0.3,0.2) {Inode bitmap of group $g$};
+  \foreach \v/\c [count=\i from 0] in {1/cBmp,1/cBmp,1/cBmp,1/cBmp,1/cBmp,1/cBmp,1/cBmp,1/cBmp} {
+     \node[b, fill=\c] (ib\i) at (\i*0.62,-0.5) {\v};
+  }
+  \node[font=\scriptsize] at (5.3,-0.5) {\dots};
+  \node[font=\scriptsize, anchor=west] at (5.7,-0.5) {bit $i$ $\leftrightarrow$ inode $g \cdot \fld{s\_inodes\_per\_group} + i + \mathbf{1}$};
+  \foreach \i/\n in {0/1,1/2,2/3,3/4,4/5,5/6,6/7,7/8} \node[font=\tiny, text=black!70] at (\i*0.62,-1.0) {ino \n};
+  \node[font=\scriptsize, text=black!70, anchor=west] at (5.7,-1.0) {(group 0: inodes 1--10 are reserved and always in use)};
+\end{tikzpicture}
+
+\vspace{4mm}
+\small
+\begin{itemize}
+  \item Note the $+1$ for inodes: inode numbers start at 1, bit numbers start at 0.
+  \item In a short last group, the bits after the end of the device are set to 1, so they are never allocated.
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Free space is recorded in three places}
+\centering
+\begin{tikzpicture}[font=\scriptsize]
+  \node[box, fill=cBmp, text width=2.9cm] (bm) at (0,0) {\textbf{Bitmaps} (per group)};
+  \node[box, fill=cSB, text width=2.9cm] (gd) at (5.2,0) {\textbf{Group descriptor}\\\fld{bg\_free\_blocks\_count}\\\fld{bg\_free\_inodes\_count}\\\fld{bg\_used\_dirs\_count}};
+  \node[box, fill=cSB!60, text width=2.9cm] (sb) at (10.4,0) {\textbf{Superblock}\\\fld{s\_free\_blocks\_count}\\\fld{s\_free\_inodes\_count}};
+  \draw[ptr] (bm) -- node[above, font=\tiny, align=center]{count of\\0 bits} (gd);
+  \draw[ptr] (gd) -- node[above, font=\tiny, align=center]{sum over\\all groups} (sb);
+\end{tikzpicture}
+
+\vspace{5mm}
+\begin{itemize}
+  \item For every group $g$,
+        \fld{bg\_free\_blocks\_count}$(g)$ $=$ number of 0 bits in the block bitmap of $g$
+        (same for inodes); the superblock count is the sum.
+  \item Every allocation or release must update all three, in the same operation.
+  \item With journaling, the bitmap block, the descriptor block and the superblock are
+        all logged in the \textbf{same transaction}, so they change together or not at all.
+\end{itemize}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Inode allocation}
+\begin{columns}[T]
+\begin{column}{0.55\textwidth}
+\small
+\textbf{\fld{alloc\_inode(parent, is\_dir)}}
+\begin{enumerate}
+  \item Choose the order in which groups are tried (policy on the right).
+  \item Take the first group with \fld{bg\_free\_inodes\_count} $> 0$. Read its inode bitmap and find the
+        first 0 bit $i$.
+  \item Set bit $i$ and write the bitmap back.
+  \item Update the counts: \fld{bg\_free\_inodes\_count} $-1$, \fld{s\_free\_inodes\_count} $-1$, and for a
+        directory \fld{bg\_used\_dirs\_count} $+1$.
+  \item The inode number is $n = g \cdot \fld{s\_inodes\_per\_group} + i + 1$. Write a zeroed inode $n$.
+  \item If no group has a free inode, return \fld{-ENOSPC}.
+\end{enumerate}
+\end{column}
+\begin{column}{0.42\textwidth}
+\small
+\textbf{Policy} (simplified Orlov allocator)
+\begin{itemize}
+  \item \textbf{Files:} same group as the parent directory, then the next groups.
+        A directory and its files stay close.
+  \item \textbf{Directories:} a group with more free inodes than average and few directories,
+        so unrelated trees do not compete for one group.
+\end{itemize}
+\vspace{2mm}
+\textbf{After allocation} the caller fills the inode:
+\fld{i\_mode}, \fld{i\_uid}, \fld{i\_gid}, times, \fld{i\_links\_count},
+\fld{i\_flags = EXTENTS}, and an empty extent header in \fld{i\_block}.\\[2mm]
+\fld{free\_inode(n)} does the reverse: clear the bit, increment the counts, set \fld{i\_dtime}.
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Block allocation: contiguity through a goal block}
+\centering
+\begin{tikzpicture}[b/.style={draw, minimum width=5.4mm, minimum height=6mm, inner sep=0pt, font=\tiny}]
+  \foreach \c/\t [count=\i from 0] in {cData/A,cData/A,cData/A,cExt/F,cExt/F,cExt/F,white/,white/,white/,white/,cData/B,white/,white/,white/,white/,white/,white/,white/,cData/C,white/} {
+     \node[b, fill=\c] (k\i) at (\i*0.56,0) {\t};
+  }
+  \node[font=\scriptsize, anchor=east] at (-0.4,0) {disk blocks};
+  \draw[decorate,decoration={brace,amplitude=3pt}] (1.4,0.35) -- (3.1,0.35) node[midway,above=3pt,font=\scriptsize]{last extent of file F};
+  \draw[->, cBad, thick] (k6.south) ++(0,-0.9) node[below,font=\scriptsize,text=cBad]{goal $=$ end of last extent $+1$} -- (k6.south);
+  \draw[decorate,decoration={brace,amplitude=3pt,mirror}] (3.1,-0.35) -- (5.3,-0.35) node[midway,below=3pt,font=\scriptsize]{request 4 blocks: fits};
+  \draw[decorate,decoration={brace,amplitude=3pt}] (5.9,0.35) -- (9.8,0.35) node[midway,above=3pt,font=\scriptsize]{next free run: 7 blocks};
+\end{tikzpicture}
+
+\vspace{1mm}
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\footnotesize
+\textbf{What a goal is}\\
+The \textbf{goal} is a physical block number given to the allocator together with the request: ``start
+searching here''. It is a hint, not a requirement. If the goal block is free, the new blocks are placed
+there; if not, the allocator takes the nearest suitable free run after it.\\[1mm]
+\textbf{How the goal is chosen}
+\begin{itemize}
+  \item File that grows at its end: the block after its last extent, so the extent only grows.
+  \item New file: first data block of the inode's group, so the data is near its inode.
+\end{itemize}
+\end{column}
+\begin{column}{0.48\textwidth}
+\footnotesize
+\textbf{Search order}
+\begin{enumerate}
+  \item A free run of the full length that starts exactly at the goal.
+  \item The first free run of the full length after the goal (same group, then next groups).
+  \item The longest free run found (a shorter extent; the caller asks again for the rest).
+\end{enumerate}
+\end{column}
+\end{columns}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Why contiguity matters}
+\centering
+\begin{tikzpicture}[b/.style={draw, minimum width=5mm, minimum height=5.5mm, inner sep=0pt, font=\tiny}]
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.3,1.6) {Without a goal: two files written at the same time interleave};
+  \foreach \c/\t [count=\i from 0] in {cExt/F0,cDir/G0,cExt/F1,cDir/G1,cExt/F2,cDir/G2,cExt/F3,cDir/G3,cExt/F4,cDir/G4,cExt/F5,cDir/G5} {
+     \node[b, fill=\c] at (\i*0.52,1.0) {\t};
+  }
+  \node[font=\scriptsize, anchor=west, text width=5.8cm] at (6.6,1.0) {F has 6 extents of length 1. A sequential read of F makes 6 separate disk transfers.};
+  \node[font=\scriptsize\bfseries, anchor=west] at (-0.3,0.1) {With a goal per file: each file stays contiguous};
+  \foreach \c/\t [count=\i from 0] in {cExt/F0,cExt/F1,cExt/F2,cExt/F3,cExt/F4,cExt/F5,cDir/G0,cDir/G1,cDir/G2,cDir/G3,cDir/G4,cDir/G5} {
+     \node[b, fill=\c] at (\i*0.52,-0.5) {\t};
+  }
+  \node[font=\scriptsize, anchor=west, text width=5.8cm] at (6.6,-0.5) {F has 1 extent \fld{(0, 6, p)}. One 12-byte record describes the whole file.};
+\end{tikzpicture}
+
+\vspace{4mm}
+\begin{itemize}\small
+  \item Fewer extents $\Rightarrow$ the extent tree stays inside the inode (depth 0, Section 1.3).
+  \item Fewer extents $\Rightarrow$ fewer metadata blocks to update, log and check.
+\end{itemize}
+\end{frame}
