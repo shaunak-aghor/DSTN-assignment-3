@@ -3,8 +3,8 @@
 #   make              debug build (sanitizers)   -> build/debug/
 #   make release      optimised build            -> build/release/
 #   make test         build and run unit tests   (tests/unit/test_*.c)
-#   make check        run integration tests      (tests/integration/*.sh)
-#   make crash        run crash tests            (tests/crash/*.sh)
+#   make check        run integration tests      (tests/integration/t_*.sh)
+#   make crash        run crash tests            (tests/crash/t_*.sh)
 #   make images       create test images         (tests/images/*.img)
 #   make clean        remove build/
 #   make help         this list
@@ -114,14 +114,14 @@ test: images $(TESTS)
 SCRIPT_ENV = BUILD=$(abspath $(BUILD)) BASE_IMG=$(abspath tests/images/base.img)
 
 check: all images
-	@scripts=$$(ls tests/integration/*.sh 2>/dev/null); \
+	@scripts=$$(ls tests/integration/t_*.sh 2>/dev/null); \
 	if [ -z "$$scripts" ]; then echo "no integration tests yet"; exit 0; fi; \
 	fail=0; for s in $$scripts; do \
 	    if $(SCRIPT_ENV) bash $$s; then echo "PASS $$s"; else echo "FAIL $$s"; fail=1; fi; \
 	done; exit $$fail
 
 crash: all images
-	@scripts=$$(ls tests/crash/*.sh 2>/dev/null); \
+	@scripts=$$(ls tests/crash/t_*.sh 2>/dev/null); \
 	if [ -z "$$scripts" ]; then echo "no crash tests yet"; exit 0; fi; \
 	fail=0; for s in $$scripts; do \
 	    if $(SCRIPT_ENV) bash $$s; then echo "PASS $$s"; else echo "FAIL $$s"; fail=1; fi; \
