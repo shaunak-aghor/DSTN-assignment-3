@@ -8,6 +8,37 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*
+ * A descriptor must point inside the file system: both bitmaps and the whole inode
+ * table. Otherwise later block numbers computed from it could wrap around and hit
+ * the superblock. Returns true if the locations are possible.
+ */
+static bool gd_locations_ok(const struct fs *fs, const struct ext4_group_desc *gd)
+{
+    uint64_t total = sb_blocks_count(&fs->sb);
+    uint64_t block_bitmap = le32(gd->bg_block_bitmap_lo);
+    uint64_t inode_bitmap = le32(gd->bg_inode_bitmap_lo);
+    uint64_t itable = le32(gd->bg_inode_table_lo);
+    uint64_t itable_bytes = (uint64_t)le32(fs->sb.s_inodes_per_group) * fs->inode_size;
+    uint64_t itable_blocks = itable_bytes / fs->block_size;
+
+    /* A partly used last block still belongs to the table: round up. */
+    if (itable_bytes % fs->block_size != 0u) {
+        itable_blocks = itable_blocks + 1u;
+    }
+
+    if (block_bitmap == 0u || block_bitmap >= total) {
+        return false;
+    }
+    if (inode_bitmap == 0u || inode_bitmap >= total) {
+        return false;
+    }
+    if (itable == 0u || itable + itable_blocks > total) {
+        return false;
+    }
+    return true;
+}
+
 int gdt_load(struct fs *fs)
 {
     uint32_t first_data = le32(fs->sb.s_first_data_block);
@@ -30,13 +61,16 @@ int gdt_load(struct fs *fs)
         return rc;
     }
 
-    if (fs->has_csum) {
-        for (g = 0u; g < fs->n_groups; g++) {
-            if (!csum_gd_verify(fs->fs_seed, g, &gd[g])) {
-                LOG_ERR("gdt: checksum mismatch in group %u", g);
-                free(gd);
-                return -EIO;
-            }
+    for (g = 0u; g < fs->n_groups; g++) {
+        if (fs->has_csum && !csum_gd_verify(fs->fs_seed, g, &gd[g])) {
+            LOG_ERR("gdt: checksum mismatch in group %u", g);
+            free(gd);
+            return -EIO;
+        }
+        if (!gd_locations_ok(fs, &gd[g])) {
+            LOG_ERR("gdt: group %u points outside the file system", g);
+            free(gd);
+            return -EIO;
         }
     }
 

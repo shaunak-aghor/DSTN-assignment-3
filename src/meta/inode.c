@@ -14,7 +14,12 @@
 #define EXT4_S_IFREG 0x8000u
 #define EXT4_S_IFLNK 0xA000u
 
-int inode_read(struct fs *fs, uint32_t ino, struct ext4_inode *out)
+/*
+ * Find where inode ino is stored (presentation 1.1, "Locating inode n on disk").
+ * block: block of the inode table that holds it. offset: byte offset in that block.
+ * Returns 0, or -EINVAL for an invalid inode number, -EIO for a missing table.
+ */
+static int inode_locate(struct fs *fs, uint32_t ino, uint32_t *block, uint32_t *offset)
 {
     uint32_t inodes_count = le32(fs->sb.s_inodes_count);
     uint32_t inodes_per_group = le32(fs->sb.s_inodes_per_group);
@@ -23,12 +28,7 @@ int inode_read(struct fs *fs, uint32_t ino, struct ext4_inode *out)
     uint32_t index = 0;
     uint32_t byte_offset = 0;
     uint32_t table_start = 0;
-    uint32_t block = 0;
-    uint32_t offset_in_block = 0;
-    uint8_t *blk_buf = NULL;
-    struct ext4_inode tmp;
-    size_t copy_len = 0;
-    int rc = 0;
+    uint64_t block64 = 0;
 
     if (ino == 0u || ino > inodes_count) {
         LOG_ERR("inode: invalid inode number %u", ino);
@@ -45,8 +45,31 @@ int inode_read(struct fs *fs, uint32_t ino, struct ext4_inode *out)
         return -EIO;
     }
 
-    block = table_start + byte_offset / fs->block_size;
-    offset_in_block = byte_offset % fs->block_size;
+    /* Computed in 64 bits; gdt_load checked that the table lies inside the file system. */
+    block64 = (uint64_t)table_start + byte_offset / fs->block_size;
+    if (block64 >= sb_blocks_count(&fs->sb) || block64 > UINT32_MAX) {
+        LOG_ERR("inode: table block %llu of inode %u is outside the file system",
+                (unsigned long long)block64, ino);
+        return -EIO;
+    }
+    *block = (uint32_t)block64;
+    *offset = byte_offset % fs->block_size;
+    return 0;
+}
+
+int inode_read(struct fs *fs, uint32_t ino, struct ext4_inode *out)
+{
+    uint32_t block = 0;
+    uint32_t offset_in_block = 0;
+    uint8_t *blk_buf = NULL;
+    struct ext4_inode tmp;
+    size_t copy_len = 0;
+    int rc = 0;
+
+    rc = inode_locate(fs, ino, &block, &offset_in_block);
+    if (rc < 0) {
+        return rc;
+    }
 
     blk_buf = malloc(fs->block_size);
     if (blk_buf == NULL) {
@@ -80,6 +103,51 @@ int inode_read(struct fs *fs, uint32_t ino, struct ext4_inode *out)
     }
 
     *out = tmp;
+    return 0;
+}
+
+int inode_write(struct fs *fs, uint32_t ino, const struct ext4_inode *in)
+{
+    uint32_t block = 0;
+    uint32_t offset_in_block = 0;
+    uint8_t *blk_buf = NULL;
+    struct ext4_inode tmp;
+    int rc = 0;
+
+    if (fs->readonly) {
+        return -EROFS;
+    }
+
+    rc = inode_locate(fs, ino, &block, &offset_in_block);
+    if (rc < 0) {
+        return rc;
+    }
+
+    /* Compute the checksum on a copy, so the caller's inode is not changed. */
+    tmp = *in;
+    if (fs->has_csum) {
+        csum_inode_set(fs->fs_seed, ino, &tmp);
+    }
+
+    blk_buf = malloc(fs->block_size);
+    if (blk_buf == NULL) {
+        return -ENOMEM;
+    }
+
+    /* One 4 KiB block holds 16 inodes: read it, replace this inode, write it (1.1). */
+    rc = bdev_read(&fs->dev, block, blk_buf);
+    if (rc < 0) {
+        LOG_ERR("inode: read block %u failed for inode %u: %d", block, ino, rc);
+        free(blk_buf);
+        return rc;
+    }
+    memcpy(blk_buf + offset_in_block, &tmp, sizeof(tmp));
+    rc = bdev_write(&fs->dev, block, blk_buf);
+    free(blk_buf);
+    if (rc < 0) {
+        LOG_ERR("inode: write block %u failed for inode %u: %d", block, ino, rc);
+        return rc;
+    }
     return 0;
 }
 

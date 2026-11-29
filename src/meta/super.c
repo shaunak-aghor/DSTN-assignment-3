@@ -114,6 +114,12 @@ static int sb_validate_geometry(const struct ext4_super_block *sb, uint32_t *out
         LOG_ERR("superblock: s_first_data_block must be >= 1 for 1024-byte blocks");
         return -EINVAL;
     }
+    /* Without the 64bit feature block numbers are 32 bits (Feature set: ^64bit). */
+    if (blocks_count > UINT32_MAX) {
+        LOG_ERR("superblock: %llu blocks need 64-bit block numbers",
+                (unsigned long long)blocks_count);
+        return -EINVAL;
+    }
     if (blocks_count <= first_data) {
         LOG_ERR("superblock: bad blocks_count=%llu first_data=%u",
                 (unsigned long long)blocks_count, first_data);

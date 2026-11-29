@@ -15,6 +15,17 @@
 int inode_read(struct fs *fs, uint32_t ino, struct ext4_inode *out);
 
 /*
+ * Write inode ino (presentation 1.1, "Inode access"): read the inode table block,
+ * replace the 256 bytes of this inode, and write the block back. The inode checksum
+ * is recomputed when metadata_csum is enabled; in is not modified.
+ * fs:  mounted, writable filesystem.
+ * ino: 1-based inode number.
+ * in:  inode contents to store.
+ * Returns 0 on success or a negative errno (-EINVAL, -EROFS, -EIO, -ENOMEM).
+ */
+int inode_write(struct fs *fs, uint32_t ino, const struct ext4_inode *in);
+
+/*
  * Return the 64-bit logical size in bytes of inode.
  * inode: on-disk inode structure.
  */
