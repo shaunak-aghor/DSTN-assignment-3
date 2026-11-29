@@ -1,5 +1,6 @@
 #include "log.h"
 
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,11 +31,17 @@ void log_init(void)
 
 void log_write(int level, const char *tag, const char *module, int line, const char *fmt, ...)
 {
+    /*
+     * fprintf may change errno, even when it succeeds. Callers often log an
+     * error and then return -errno, so errno must be the same on return.
+     */
+    int saved_errno = errno;
     const char *slash = NULL;
     const char *mod_name = module;
     va_list ap;
 
     if (level > log_level) {
+        errno = saved_errno;
         return;
     }
 
@@ -50,4 +57,6 @@ void log_write(int level, const char *tag, const char *module, int line, const c
     va_end(ap);
 
     fputc('\n', stderr);
+
+    errno = saved_errno;
 }
