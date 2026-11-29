@@ -38,7 +38,8 @@ small_ino=$(debugfs_ino "$img" /docs/notes/small.txt)
 debugfs -w -R "sif <$small_ino> links_count 2" "$img" >/dev/null 2>&1
 assert_fsck_clean "$img"
 
-mount_fs "$img"
+# Mounted read-only on purpose: this test checks reading, and that writes are refused.
+mount_fs "$img" -o ro
 
 # 1. Every path: inode number, type, size, mode and link count equal debugfs.
 count=0
