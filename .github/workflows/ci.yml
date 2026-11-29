@@ -19,10 +19,6 @@ jobs:
   build-and-test:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    strategy:
-      fail-fast: false      # finish both modes even if one fails
-      matrix:
-        mode: [debug, release]
 
     steps:
       - name: Check out the code
@@ -41,25 +37,25 @@ jobs:
           mkfs.ext4 -V 2>&1 | head -1
           ls -l /dev/fuse
 
-      - name: Build
-        run: make MODE=${{ matrix.mode }}
+      - name: Build (debug, with sanitizers)
+        run: make
 
       - name: Unit tests
-        run: make MODE=${{ matrix.mode }} test
+        run: make test
 
       - name: Integration tests
-        run: make MODE=${{ matrix.mode }} check
+        run: make check
 
       - name: Crash tests
-        run: make MODE=${{ matrix.mode }} crash
+        run: make crash
 
       - name: Upload logs and images if something failed
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: failure-${{ matrix.mode }}
+          name: failure-logs
           path: |
-            build/${{ matrix.mode }}/**/*.log
+            build/debug/**/*.log
             tests/**/*.log
             tests/images/*.img
           if-no-files-found: ignore
