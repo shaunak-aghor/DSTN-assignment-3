@@ -146,6 +146,7 @@ int ialloc(struct fs *fs, uint32_t parent, bool is_dir, uint32_t *ino)
 
     for (tries = 0; tries < fs->n_groups; tries++) {
         uint32_t g = (first_group + tries) % fs->n_groups;
+        struct ext4_group_desc saved_gd = fs->gd[g];
 
         rc = take_inode_in_group(fs, g, is_dir, &bit);
         if (rc == -ENOSPC) {
@@ -160,6 +161,7 @@ int ialloc(struct fs *fs, uint32_t parent, bool is_dir, uint32_t *ino)
         add_sb_free_inodes(fs, -1);
         rc = sb_write(fs);
         if (rc < 0) {
+            fs->gd[g] = saved_gd;
             fs->sb = saved_sb;
             return rc;
         }
@@ -235,6 +237,7 @@ int ifree(struct fs *fs, uint32_t ino, bool is_dir)
     add_sb_free_inodes(fs, 1);
     rc = sb_write(fs);
     if (rc < 0) {
+        fs->gd[g] = saved_gd;
         fs->sb = saved_sb;
         return rc;
     }

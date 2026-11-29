@@ -92,6 +92,7 @@ static int take_run(struct fs *fs, const struct run *r, uint8_t *bitmap)
     sb_sub_free_blocks(fs, (int64_t)r->len);
     rc = sb_write(fs);
     if (rc < 0) {
+        *gd = saved_gd;
         fs->sb = saved_sb;
     }
     return rc;
@@ -213,6 +214,7 @@ static int free_in_group(struct fs *fs, uint32_t g, uint32_t bit, uint32_t len,
     sb_sub_free_blocks(fs, -(int64_t)len);
     rc = sb_write(fs);
     if (rc < 0) {
+        *gd = saved_gd;
         fs->sb = saved_sb;
     }
     return rc;
