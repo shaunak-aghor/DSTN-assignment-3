@@ -154,6 +154,10 @@ int sb_load(struct fs *fs)
 
     has_csum = (ro_compat & EXT4_FEATURE_RO_COMPAT_METADATA_CSUM) != 0u;
     if (has_csum) {
+        if (sb.s_checksum_type != EXT4_CRC32C_CHKSUM) {
+            LOG_ERR("superblock: unsupported checksum type %u", sb.s_checksum_type);
+            return -ENOTSUP;
+        }
         if (!csum_sb_verify(&sb)) {
             LOG_ERR("superblock: checksum mismatch");
             return -EIO;

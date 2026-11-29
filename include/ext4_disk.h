@@ -5,6 +5,9 @@
 #include <stdint.h>
 
 #define EXT4_SUPER_MAGIC 0xEF53u
+
+/* s_checksum_type: the only metadata checksum algorithm is CRC32C (2.1) */
+#define EXT4_CRC32C_CHKSUM 1u
 #define EXT4_EXTENT_MAGIC 0xF30Au
 
 #define EXT4_BAD_INO 1u

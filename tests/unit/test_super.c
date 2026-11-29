@@ -21,6 +21,7 @@ static void build_valid_sb(struct ext4_super_block *sb)
     set_le32(&sb->s_feature_incompat, EXT4_SUPPORTED_INCOMPAT);
     set_le32(&sb->s_feature_ro_compat, EXT4_SUPPORTED_RO_COMPAT);
     sb->s_uuid[0] = 0xABu;
+    sb->s_checksum_type = EXT4_CRC32C_CHKSUM;
     csum_sb_set(sb);
 }
 
@@ -91,6 +92,17 @@ static void test_sb_validation_cases(void)
     CHECK_EQ(bdev_open(&fs.dev, path, false), 0);
     CHECK_EQ(sb_load(&fs), 0);
     CHECK(fs.readonly);
+    bdev_close(&fs.dev);
+    unlink(path);
+
+    /* A checksum type other than CRC32C is refused. */
+    build_valid_sb(&sb);
+    sb.s_checksum_type = 0u;
+    csum_sb_set(&sb);
+    write_temp_sb_image(&sb, path);
+    memset(&fs, 0, sizeof(fs));
+    CHECK_EQ(bdev_open(&fs.dev, path, false), 0);
+    CHECK_EQ(sb_load(&fs), -ENOTSUP);
     bdev_close(&fs.dev);
     unlink(path);
 
