@@ -106,6 +106,18 @@ static void test_sb_validation_cases(void)
     bdev_close(&fs.dev);
     unlink(path);
 
+    /* A group count that does not fit in 32 bits is refused. */
+    build_valid_sb(&sb);
+    set_le32(&sb.s_blocks_count_lo, 0u);
+    set_le32(&sb.s_blocks_count_hi, 0x2000u);
+    csum_sb_set(&sb);
+    write_temp_sb_image(&sb, path);
+    memset(&fs, 0, sizeof(fs));
+    CHECK_EQ(bdev_open(&fs.dev, path, false), 0);
+    CHECK_EQ(sb_load(&fs), -EINVAL);
+    bdev_close(&fs.dev);
+    unlink(path);
+
     /* Bad checksum is refused with -EIO. */
     build_valid_sb(&sb);
     sb.s_uuid[1] ^= 0xFFu;
@@ -115,6 +127,25 @@ static void test_sb_validation_cases(void)
     CHECK_EQ(sb_load(&fs), -EIO);
     bdev_close(&fs.dev);
     unlink(path);
+}
+
+static void test_sb_block_counts(void)
+{
+    struct ext4_super_block sb;
+    uint64_t big = 0x0000000123456789ull;
+
+    memset(&sb, 0, sizeof(sb));
+    set_le32(&sb.s_free_blocks_count_lo, 0x89ABCDEFu);
+    set_le32(&sb.s_free_blocks_count_hi, 0x1u);
+    set_le32(&sb.s_r_blocks_count_lo, 0x100u);
+    set_le32(&sb.s_r_blocks_count_hi, 0x2u);
+    CHECK(sb_free_blocks_count(&sb) == 0x189ABCDEFull);
+    CHECK(sb_r_blocks_count(&sb) == 0x200000100ull);
+
+    sb_set_free_blocks_count(&sb, big);
+    CHECK(sb_free_blocks_count(&sb) == big);
+    CHECK_EQ_U32(le32(sb.s_free_blocks_count_lo), 0x23456789u);
+    CHECK_EQ_U32(le32(sb.s_free_blocks_count_hi), 0x1u);
 }
 
 static void test_sb_base_image(void)
@@ -140,6 +171,7 @@ static void test_sb_base_image(void)
 int main(void)
 {
     RUN_TEST(test_sb_validation_cases);
+    RUN_TEST(test_sb_block_counts);
     RUN_TEST(test_sb_base_image);
     TEST_SUMMARY();
 }
