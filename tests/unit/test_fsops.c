@@ -219,6 +219,21 @@ static void test_stat_devices_and_times(void)
     CHECK_EQ(st.st_mtim.tv_sec, (time_t)-1);
     CHECK_EQ(st.st_ctim.tv_sec, (time_t)4294967297ll);
     CHECK_EQ(st.st_rdev, (dev_t)0);
+    fs_unmount(&fs);
+
+    /* With i_extra_isize 8 only ctime_extra exists; mtime_extra is not used. */
+    snprintf(cmd, sizeof(cmd),
+             "debugfs -w -f - %s >/dev/null 2>&1 <<'EOF'\n"
+             "sif docs/a.txt extra_isize 8\n"
+             "sif docs/a.txt mtime 5\n"
+             "sif docs/a.txt mtime_extra 1\n"
+             "EOF",
+             img_path);
+    CHECK_EQ(system(cmd), 0);
+    CHECK_EQ(fs_mount(&fs, img_path, true), 0);
+    CHECK_EQ(fs_getattr(&fs, "/docs/a.txt", &st), 0);
+    CHECK_EQ(st.st_ctim.tv_sec, (time_t)4294967297ll);
+    CHECK_EQ(st.st_mtim.tv_sec, (time_t)5);
 
     fs_unmount(&fs);
     unlink(img_path);

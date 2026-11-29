@@ -12,8 +12,13 @@
 #include <string.h>
 #include <sys/sysmacros.h>
 
-/* The *_extra time fields exist only if i_extra_isize reaches past i_atime_extra. */
-#define EXTRA_ISIZE_WITH_TIMES 16u
+/*
+ * The *_extra time fields exist only if i_extra_isize (bytes after offset 128)
+ * reaches past them: ctime_extra ends at 8, mtime_extra at 12, atime_extra at 16.
+ */
+#define EXTRA_ISIZE_CTIME 8u
+#define EXTRA_ISIZE_MTIME 12u
+#define EXTRA_ISIZE_ATIME 16u
 
 /* Nanoseconds are stored in bits 2..31 of an *_extra field; bits 0..1 extend the epoch. */
 static long extra_to_nsec(uint32_t extra)
@@ -70,7 +75,10 @@ int fs_stat_ino(struct fs *fs, uint32_t ino, struct stat *st)
     uint32_t gid_hi = 0;
     uint64_t blocks_lo = 0;
     uint64_t blocks_hi = 0;
-    bool has_extra_times = false;
+    uint16_t extra_isize = 0;
+    bool has_ctime_extra = false;
+    bool has_mtime_extra = false;
+    bool has_atime_extra = false;
     int rc = 0;
 
     rc = inode_read(fs, ino, &inode);
@@ -102,17 +110,25 @@ int fs_stat_ino(struct fs *fs, uint32_t ino, struct stat *st)
     st->st_blocks = (blkcnt_t)(blocks_lo | (blocks_hi << 32));
     st->st_blksize = (blksize_t)fs->block_size;
 
-    has_extra_times = le16(inode.i_extra_isize) >= EXTRA_ISIZE_WITH_TIMES;
-    st->st_atim.tv_sec = decode_seconds(le32(inode.i_atime), le32(inode.i_atime_extra),
-                                        has_extra_times);
-    st->st_mtim.tv_sec = decode_seconds(le32(inode.i_mtime), le32(inode.i_mtime_extra),
-                                        has_extra_times);
+    /* Each extension field is used only if i_extra_isize covers it. */
+    extra_isize = le16(inode.i_extra_isize);
+    has_ctime_extra = extra_isize >= EXTRA_ISIZE_CTIME;
+    has_mtime_extra = extra_isize >= EXTRA_ISIZE_MTIME;
+    has_atime_extra = extra_isize >= EXTRA_ISIZE_ATIME;
     st->st_ctim.tv_sec = decode_seconds(le32(inode.i_ctime), le32(inode.i_ctime_extra),
-                                        has_extra_times);
-    if (has_extra_times) {
-        st->st_atim.tv_nsec = extra_to_nsec(le32(inode.i_atime_extra));
-        st->st_mtim.tv_nsec = extra_to_nsec(le32(inode.i_mtime_extra));
+                                        has_ctime_extra);
+    st->st_mtim.tv_sec = decode_seconds(le32(inode.i_mtime), le32(inode.i_mtime_extra),
+                                        has_mtime_extra);
+    st->st_atim.tv_sec = decode_seconds(le32(inode.i_atime), le32(inode.i_atime_extra),
+                                        has_atime_extra);
+    if (has_ctime_extra) {
         st->st_ctim.tv_nsec = extra_to_nsec(le32(inode.i_ctime_extra));
+    }
+    if (has_mtime_extra) {
+        st->st_mtim.tv_nsec = extra_to_nsec(le32(inode.i_mtime_extra));
+    }
+    if (has_atime_extra) {
+        st->st_atim.tv_nsec = extra_to_nsec(le32(inode.i_atime_extra));
     }
 
     return 0;
