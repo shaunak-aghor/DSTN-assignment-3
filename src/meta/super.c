@@ -180,6 +180,17 @@ int sb_load(struct fs *fs)
         readonly = true;
     }
 
+    /*
+     * Writing assumes the sparse_super backup layout (groups 0, 1 and powers of
+     * 3, 5, 7; presentation 2.1). Without it, or with sparse_super2, other groups
+     * hold backups, so such an image is only read.
+     */
+    if ((ro_compat & EXT4_FEATURE_RO_COMPAT_SPARSE_SUPER) == 0u ||
+        (le32(sb.s_feature_compat) & EXT4_FEATURE_COMPAT_SPARSE_SUPER2) != 0u) {
+        LOG_WARN("superblock: backup layout is not sparse_super, mounting read-only");
+        readonly = true;
+    }
+
     has_csum = (ro_compat & EXT4_FEATURE_RO_COMPAT_METADATA_CSUM) != 0u;
     if (has_csum) {
         if (sb.s_checksum_type != EXT4_CRC32C_CHKSUM) {

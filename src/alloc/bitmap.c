@@ -97,7 +97,8 @@ static void build_uninit_block_bitmap(const struct fs *fs, uint32_t g, uint8_t *
     /* Superblock copy, group descriptor table copy and reserved GDT blocks (2.1). */
     if (group_has_super(g)) {
         meta_blocks = 1u + gdt_block_count(fs) + le16(fs->sb.s_reserved_gdt_blocks);
-        for (i = 0; i < meta_blocks; i++) {
+        /* A corrupt count must not write past the bitmap: stop at the group end. */
+        for (i = 0; i < meta_blocks && i < count; i++) {
             bmp_set(buf, i);
         }
     }
@@ -175,6 +176,7 @@ int bmp_load_inode(struct fs *fs, uint32_t g, uint8_t *buf)
 int bmp_store_block(struct fs *fs, uint32_t g, const uint8_t *buf)
 {
     struct ext4_group_desc *gd = gd_get(fs, g);
+    struct ext4_group_desc saved;
     uint32_t len_bytes = le32(fs->sb.s_blocks_per_group) / 8u;
     uint32_t blk = 0;
     uint16_t flags = 0;
@@ -183,6 +185,10 @@ int bmp_store_block(struct fs *fs, uint32_t g, const uint8_t *buf)
     if (gd == NULL) {
         return -EINVAL;
     }
+    if (fs->readonly) {
+        return -EROFS;
+    }
+    saved = *gd;
 
     blk = gd_block_bitmap(fs, g);
     rc = bdev_write(&fs->dev, blk, buf);
@@ -198,12 +204,18 @@ int bmp_store_block(struct fs *fs, uint32_t g, const uint8_t *buf)
     if (fs->has_csum) {
         csum_block_bitmap_set(fs->fs_seed, buf, len_bytes, gd);
     }
-    return gd_write(fs, g);
+    rc = gd_write(fs, g);
+    if (rc < 0) {
+        /* Leave the in-memory descriptor as it was (AGENTS.md, section 5). */
+        *gd = saved;
+    }
+    return rc;
 }
 
 int bmp_store_inode(struct fs *fs, uint32_t g, const uint8_t *buf)
 {
     struct ext4_group_desc *gd = gd_get(fs, g);
+    struct ext4_group_desc saved;
     uint32_t len_bytes = le32(fs->sb.s_inodes_per_group) / 8u;
     uint32_t blk = 0;
     uint16_t flags = 0;
@@ -212,6 +224,10 @@ int bmp_store_inode(struct fs *fs, uint32_t g, const uint8_t *buf)
     if (gd == NULL) {
         return -EINVAL;
     }
+    if (fs->readonly) {
+        return -EROFS;
+    }
+    saved = *gd;
 
     blk = gd_inode_bitmap(fs, g);
     rc = bdev_write(&fs->dev, blk, buf);
@@ -226,5 +242,9 @@ int bmp_store_inode(struct fs *fs, uint32_t g, const uint8_t *buf)
     if (fs->has_csum) {
         csum_inode_bitmap_set(fs->fs_seed, buf, len_bytes, gd);
     }
-    return gd_write(fs, g);
+    rc = gd_write(fs, g);
+    if (rc < 0) {
+        *gd = saved;
+    }
+    return rc;
 }

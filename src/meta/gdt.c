@@ -142,10 +142,13 @@ int gd_write(struct fs *fs, uint32_t group)
 {
     uint8_t block[BDEV_BLOCK_SIZE];
     struct ext4_group_desc *gd = gd_get(fs, group);
+    uint32_t desc_size = (uint32_t)sizeof(struct ext4_group_desc);
+    uint32_t per_block = fs->block_size / desc_size;
     uint32_t first_data = le32(fs->sb.s_first_data_block);
-    uint32_t byte_off = group * (uint32_t)sizeof(struct ext4_group_desc);
-    uint32_t blk = first_data + 1u + byte_off / fs->block_size;
-    uint32_t off_in_block = byte_off % fs->block_size;
+    uint32_t blk_index = group / per_block;
+    uint32_t blk = first_data + 1u + blk_index;
+    uint32_t first_in_block = blk_index * per_block;
+    uint32_t g = 0;
     int rc = 0;
 
     if (gd == NULL) {
@@ -158,13 +161,21 @@ int gd_write(struct fs *fs, uint32_t group)
         csum_gd_set(fs->fs_seed, group, gd);
     }
 
-    /* Several descriptors share one block: read, patch this one, write. */
+    /*
+     * Several descriptors share one block. Fill every descriptor of the block from
+     * the in-memory table (verified at mount), so nothing unverified is written back;
+     * the bytes after the last group are kept as they are on disk.
+     */
     rc = bdev_read(&fs->dev, blk, block);
     if (rc < 0) {
         LOG_ERR("gdt: read of block %u failed: %d", blk, rc);
         return rc;
     }
-    memcpy(block + off_in_block, gd, sizeof(*gd));
+    for (g = first_in_block; g < first_in_block + per_block && g < fs->n_groups; g++) {
+        uint32_t off_in_block = (g - first_in_block) * desc_size;
+
+        memcpy(block + off_in_block, &fs->gd[g], desc_size);
+    }
     rc = bdev_write(&fs->dev, blk, block);
     if (rc < 0) {
         LOG_ERR("gdt: write of block %u failed: %d", blk, rc);

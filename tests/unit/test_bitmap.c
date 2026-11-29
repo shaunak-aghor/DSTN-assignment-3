@@ -249,11 +249,31 @@ static void test_bad_checksum_is_eio(void)
     unlink(img);
 }
 
+/* A read-only filesystem refuses to store a bitmap and leaves the descriptor alone. */
+static void test_store_readonly_refused(void)
+{
+    char img[64];
+    struct fs fs;
+    struct ext4_group_desc before;
+    uint8_t buf[4096];
+
+    CHECK_EQ(copy_base_image(img), 0);
+    CHECK_EQ(open_fs(&fs, img, false), 0);
+    CHECK_EQ(bmp_load_block(&fs, 1, buf), 0);
+    before = fs.gd[1];
+    CHECK_EQ(bmp_store_block(&fs, 1, buf), -EROFS);
+    CHECK_EQ(bmp_store_inode(&fs, 1, buf), -EROFS);
+    CHECK(memcmp(&before, &fs.gd[1], sizeof(before)) == 0);
+    close_fs(&fs);
+    unlink(img);
+}
+
 int main(void)
 {
     RUN_TEST(test_bit_operations);
     RUN_TEST(test_load_matches_debugfs);
     RUN_TEST(test_store_keeps_image_clean);
     RUN_TEST(test_bad_checksum_is_eio);
+    RUN_TEST(test_store_readonly_refused);
     TEST_SUMMARY();
 }
