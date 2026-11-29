@@ -130,7 +130,7 @@ Layers from top to bottom. A header may include only headers of its own layer or
 | `ext4_disk.h` | — | `struct ext4_super_block` (1024 B), `struct ext4_group_desc` (32 B), `struct ext4_inode` (256 B), `struct ext4_extent_header/idx/extent` (12 B each), `struct ext4_dir_entry_2`, `struct ext4_dir_entry_tail`, feature and flag constants, `_Static_assert` on every size | 1.1, 1.3, 1.4 |
 | `jbd2_disk.h` | — | `journal_superblock_t`, `journal_header_t`, `journal_block_tag3_t`, `commit_header`, `jbd2_journal_revoke_header_t`, block types, magic `0xC03B3998` | 2.3 |
 | **Block layer** | | | |
-| `blockdev.h` | `block/blockdev.c` | `bdev_open(path)`, `bdev_close()`, `bdev_read(blk, buf)`, `bdev_write(blk, buf)`, `bdev_flush()` | 1.1 |
+| `blockdev.h` | `block/blockdev.c` | `bdev_open(dev, path, writable)`, `bdev_close(dev)`, `bdev_read(dev, blk, buf)`, `bdev_write(dev, blk, buf)`, `bdev_read_bytes(dev, off, len, buf)`, `bdev_flush(dev)` | 1.1 |
 | `bcache.h` | `block/bcache.c` | `struct buf`, `bget(fs, blk)`, `bread(fs, blk)`, `bput(buf)`, `bdirty(buf)`; committed blocks stay pinned until checkpoint | 2.3, 2.4 |
 | `journal.h` | `jbd/journal.c`, `jbd/checkpoint.c` | `jnl_load()`, `jnl_begin()`, `jnl_add(tx, buf)`, `jnl_commit(tx)`, `jnl_abort(tx)`, `jnl_checkpoint()`, `jnl_free_space()` | 2.3, 2.4 |
 | `recovery.h` | `jbd/recovery.c`, `jbd/orphan.c` | `jnl_recover()` (scan, revoke, replay), `orphan_add()`, `orphan_del()`, `orphan_cleanup()` | 2.5 |
