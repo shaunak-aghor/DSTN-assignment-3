@@ -66,6 +66,7 @@ static int sb_validate_geometry(const struct ext4_super_block *sb, uint32_t *out
     uint64_t blocks_count = 0;
     uint32_t first_data = 0;
     uint64_t data_blocks = 0;
+    uint64_t n_groups = 0;
 
     if (log_bs > 6u) {
         LOG_ERR("superblock: bad s_log_block_size %u", log_bs);
@@ -73,6 +74,14 @@ static int sb_validate_geometry(const struct ext4_super_block *sb, uint32_t *out
     }
 
     block_size = 1024u << log_bs;
+
+    /* The block layer reads and writes fixed 4096-byte blocks (B = 4096, conventions). */
+    if (block_size != BDEV_BLOCK_SIZE) {
+        LOG_ERR("superblock: block size %u is not supported (only %u)",
+                block_size, BDEV_BLOCK_SIZE);
+        return -EINVAL;
+    }
+
     bpg = le32(sb->s_blocks_per_group);
     ipg = le32(sb->s_inodes_per_group);
     if (bpg == 0u || bpg > 8u * block_size) {
@@ -102,10 +111,20 @@ static int sb_validate_geometry(const struct ext4_super_block *sb, uint32_t *out
         return -EINVAL;
     }
 
+    /* Number of groups, rounded up; computed in 64 bits so it cannot overflow. */
     data_blocks = blocks_count - (uint64_t)first_data;
+    n_groups = data_blocks / (uint64_t)bpg;
+    if (data_blocks % (uint64_t)bpg != 0u) {
+        n_groups = n_groups + 1u;
+    }
+    if (n_groups > UINT32_MAX) {
+        LOG_ERR("superblock: too many groups (%llu)", (unsigned long long)n_groups);
+        return -EINVAL;
+    }
+
     *out_block_size = block_size;
     *out_inode_size = isz;
-    *out_n_groups = (uint32_t)DIV_ROUND_UP(data_blocks, (uint64_t)bpg);
+    *out_n_groups = (uint32_t)n_groups;
     return 0;
 }
 
@@ -154,6 +173,10 @@ int sb_load(struct fs *fs)
 
     has_csum = (ro_compat & EXT4_FEATURE_RO_COMPAT_METADATA_CSUM) != 0u;
     if (has_csum) {
+        if (sb.s_checksum_type != EXT4_CRC32C_CHKSUM) {
+            LOG_ERR("superblock: unsupported checksum type %u", sb.s_checksum_type);
+            return -ENOTSUP;
+        }
         if (!csum_sb_verify(&sb)) {
             LOG_ERR("superblock: checksum mismatch");
             return -EIO;

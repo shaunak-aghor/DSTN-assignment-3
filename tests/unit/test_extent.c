@@ -140,53 +140,104 @@ static void test_ext_depth1_checksum(void)
     unlink(img_path);
 }
 
+/* Run a shell command and read one unsigned number from its output. */
+static int read_number_from_command(const char *cmd, uint64_t *out)
+{
+    FILE *pipe = popen(cmd, "r");
+    unsigned long long value = 0;
+    int matched = 0;
+
+    if (pipe == NULL) {
+        return -1;
+    }
+    matched = fscanf(pipe, "%llu", &value);
+    pclose(pipe);
+    if (matched != 1) {
+        return -1;
+    }
+    *out = (uint64_t)value;
+    return 0;
+}
+
+/*
+ * Write a sparse file with 8 data regions through debugfs. The inode root
+ * holds at most 4 extents, so debugfs must build a depth-1 tree (1.3).
+ * Compare ext_map with "debugfs bmap" for mapped blocks and holes.
+ */
 static void test_ext_debugfs_image(void)
 {
     char tmp_img[64];
+    char data_path[64];
     char cmd[512];
+    uint8_t chunk[4096];
     struct fs fs;
-    struct ext4_inode root;
+    struct ext4_inode inode;
+    const struct ext4_extent_header *root = NULL;
+    uint64_t ino = 0;
     uint64_t pblk = 0;
+    uint64_t expected = 0;
     uint32_t len = 0;
-
-    if (access("tests/images/small.img", F_OK) != 0) {
-        return;
-    }
+    uint32_t lblks[6] = {0u, 1u, 256u, 300u, 1792u, 1793u};
+    int fd = -1;
+    int i = 0;
 
     strcpy(tmp_img, "/tmp/test_ext_img_XXXXXX");
-    close(mkstemp(tmp_img));
+    fd = mkstemp(tmp_img);
+    CHECK(fd >= 0);
+    if (fd < 0) {
+        return;
+    }
+    close(fd);
     snprintf(cmd, sizeof(cmd), "cp tests/images/small.img %s", tmp_img);
     CHECK_EQ(system(cmd), 0);
 
-    /* Write a 6-block non-zero file and punch blocks 1 and 3 to test sparse mapping. */
-    snprintf(cmd, sizeof(cmd),
-             "dd if=/dev/urandom bs=4096 count=6 status=none of=/tmp/test_ext_data.bin && "
-             "debugfs -w -R 'write /tmp/test_ext_data.bin frag.bin' %s >/dev/null 2>&1 && "
-             "debugfs -w -R 'punch frag.bin 1 1' %s >/dev/null 2>&1 && "
-             "debugfs -w -R 'punch frag.bin 3 3' %s >/dev/null 2>&1",
-             tmp_img, tmp_img, tmp_img);
+    /* Data at logical blocks 0, 256, 512, ..., 1792; everything else is a hole. */
+    strcpy(data_path, "/tmp/test_ext_data_XXXXXX");
+    fd = mkstemp(data_path);
+    CHECK(fd >= 0);
+    if (fd < 0) {
+        unlink(tmp_img);
+        return;
+    }
+    for (i = 0; i < 8; i++) {
+        off_t off = (off_t)i * 256 * 4096;
+
+        memset(chunk, i + 1, sizeof(chunk));
+        CHECK_EQ(pwrite(fd, chunk, sizeof(chunk), off), (ssize_t)sizeof(chunk));
+    }
+    close(fd);
+
+    snprintf(cmd, sizeof(cmd), "debugfs -w -R 'write %s sparse.bin' %s >/dev/null 2>&1",
+             data_path, tmp_img);
     CHECK_EQ(system(cmd), 0);
-    unlink("/tmp/test_ext_data.bin");
+    unlink(data_path);
+
+    snprintf(cmd, sizeof(cmd),
+             "debugfs -R 'stat sparse.bin' %s 2>/dev/null | sed -n 's/^Inode: \\([0-9]*\\).*/\\1/p'",
+             tmp_img);
+    CHECK_EQ(read_number_from_command(cmd, &ino), 0);
 
     memset(&fs, 0, sizeof(fs));
     CHECK_EQ(bdev_open(&fs.dev, tmp_img, false), 0);
     CHECK_EQ(sb_load(&fs), 0);
     CHECK_EQ(gdt_load(&fs), 0);
-    /* frag.bin is the first regular file inode created after reserved inodes 1..11. */
-    CHECK_EQ(inode_read(&fs, EXT4_GOOD_OLD_FIRST_INO + 1u, &root), 0);
-    CHECK(inode_is_reg(&root));
+    CHECK_EQ(inode_read(&fs, (uint32_t)ino, &inode), 0);
+    CHECK(inode_is_reg(&inode));
 
-    /* Blocks 0, 2, 4, 5 are mapped; blocks 1 and 3 were punched (holes). */
-    CHECK_EQ(ext_map(&fs, EXT4_GOOD_OLD_FIRST_INO + 1u, &root, 0u, &pblk, &len), 0);
-    CHECK(pblk != 0u);
-    CHECK_EQ(ext_map(&fs, EXT4_GOOD_OLD_FIRST_INO + 1u, &root, 1u, &pblk, &len), 0);
-    CHECK_EQ(pblk, (uint64_t)0u);
-    CHECK_EQ(ext_map(&fs, EXT4_GOOD_OLD_FIRST_INO + 1u, &root, 2u, &pblk, &len), 0);
-    CHECK(pblk != 0u);
-    CHECK_EQ(ext_map(&fs, EXT4_GOOD_OLD_FIRST_INO + 1u, &root, 3u, &pblk, &len), 0);
-    CHECK_EQ(pblk, (uint64_t)0u);
-    CHECK_EQ(ext_map(&fs, EXT4_GOOD_OLD_FIRST_INO + 1u, &root, 4u, &pblk, &len), 0);
-    CHECK(pblk != 0u);
+    root = (const struct ext4_extent_header *)inode.i_block;
+    CHECK_EQ(le16(root->eh_depth), (uint16_t)1u);
+
+    for (i = 0; i < 6; i++) {
+        snprintf(cmd, sizeof(cmd), "debugfs -R 'bmap sparse.bin %u' %s 2>/dev/null",
+                 lblks[i], tmp_img);
+        CHECK_EQ(read_number_from_command(cmd, &expected), 0);
+        CHECK_EQ(ext_map(&fs, (uint32_t)ino, &inode, lblks[i], &pblk, &len), 0);
+        if (pblk != expected) {
+            fprintf(stderr, "lblk %u: ext_map %llu, debugfs %llu\n", lblks[i],
+                    (unsigned long long)pblk, (unsigned long long)expected);
+        }
+        CHECK(pblk == expected);
+    }
 
     gdt_free(&fs);
     bdev_close(&fs.dev);
