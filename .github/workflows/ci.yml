@@ -2,23 +2,65 @@ name: CI
 
 on:
   push:
-  workflow_dispatch:
+    branches: [main]        # after a merge, check main itself
+  pull_request:             # every pull request, on every new commit
+  workflow_dispatch:        # "Run workflow" button in the Actions tab
+
+# A newer push to the same branch cancels the older run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# The workflow only needs to read the code.
+permissions:
+  contents: read
 
 jobs:
-  hello:
+  build-and-test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false      # finish both modes even if one fails
+      matrix:
+        mode: [debug, release]
+
     steps:
-      - name: Say hello
-        run: echo "Hello from $(uname -a)"
+      - name: Check out the code
+        uses: actions/checkout@v4
 
-      - name: Is FUSE available?
-        run: ls -l /dev/fuse
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libfuse3-dev fuse3 e2fsprogs
 
-      - name: Are the ext4 tools installed?
-        run: which mkfs.ext4 e2fsck debugfs || echo "not installed"
+      - name: Show tool versions
+        run: |
+          gcc --version | head -1
+          make --version | head -1
+          pkg-config --modversion fuse3
+          mkfs.ext4 -V 2>&1 | head -1
+          ls -l /dev/fuse
 
-      - name: Which compiler?
-        run: gcc --version
+      - name: Build
+        run: make MODE=${{ matrix.mode }}
 
-      - name: Fail on purpose
-        run: exit 1
+      - name: Unit tests
+        run: make MODE=${{ matrix.mode }} test
+
+      - name: Integration tests
+        run: make MODE=${{ matrix.mode }} check
+
+      - name: Crash tests
+        run: make MODE=${{ matrix.mode }} crash
+
+      - name: Upload logs and images if something failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-${{ matrix.mode }}
+          path: |
+            build/${{ matrix.mode }}/**/*.log
+            tests/**/*.log
+            tests/images/*.img
+          if-no-files-found: ignore
+          retention-days: 7
