@@ -74,6 +74,14 @@ static int sb_validate_geometry(const struct ext4_super_block *sb, uint32_t *out
     }
 
     block_size = 1024u << log_bs;
+
+    /* The block layer reads and writes fixed 4096-byte blocks (B = 4096, conventions). */
+    if (block_size != BDEV_BLOCK_SIZE) {
+        LOG_ERR("superblock: block size %u is not supported (only %u)",
+                block_size, BDEV_BLOCK_SIZE);
+        return -EINVAL;
+    }
+
     bpg = le32(sb->s_blocks_per_group);
     ipg = le32(sb->s_inodes_per_group);
     if (bpg == 0u || bpg > 8u * block_size) {

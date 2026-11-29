@@ -95,6 +95,18 @@ static void test_sb_validation_cases(void)
     bdev_close(&fs.dev);
     unlink(path);
 
+    /* Block sizes other than 4096 are refused (the block layer uses 4096). */
+    build_valid_sb(&sb);
+    set_le32(&sb.s_log_block_size, 0u);
+    set_le32(&sb.s_first_data_block, 1u);
+    csum_sb_set(&sb);
+    write_temp_sb_image(&sb, path);
+    memset(&fs, 0, sizeof(fs));
+    CHECK_EQ(bdev_open(&fs.dev, path, false), 0);
+    CHECK_EQ(sb_load(&fs), -EINVAL);
+    bdev_close(&fs.dev);
+    unlink(path);
+
     /* A checksum type other than CRC32C is refused. */
     build_valid_sb(&sb);
     sb.s_checksum_type = 0u;
