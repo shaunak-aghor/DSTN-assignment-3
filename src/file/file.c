@@ -179,7 +179,7 @@ static int count_unmapped(struct fs *fs, uint32_t ino, const struct ext4_inode *
  */
 static int map_or_allocate(struct fs *fs, uint32_t ino, struct ext4_inode *inode,
                            uint32_t lblk, uint32_t last_lblk, uint64_t *pblk,
-                           uint32_t *fresh_from, uint32_t *fresh_until)
+                           uint32_t *fresh_from, uint32_t *fresh_until, uint64_t *fresh_start)
 {
     uint64_t goal = 0;
     uint64_t start = 0;
@@ -208,14 +208,59 @@ static int map_or_allocate(struct fs *fs, uint32_t ino, struct ext4_inode *inode
     }
     rc = ext_insert(fs, ino, inode, lblk, got, start);
     if (rc < 0) {
-        bfree(fs, start, got);
+        int frc = bfree(fs, start, got);
+
+        if (frc < 0) {
+            LOG_ERR("file_write: blocks %llu..%llu stay allocated after an error: %d",
+                    (unsigned long long)start, (unsigned long long)(start + got - 1u), frc);
+        }
+        /*
+         * ext_map reports an unwritten (preallocated, e.g. by fallocate on Linux)
+         * extent as a hole, so the insert overlaps it. We never create such extents
+         * and do not convert them.
+         */
+        if (rc == -EEXIST) {
+            LOG_ERR("file_write: block %u of inode %u is in an unwritten extent; "
+                    "writing into preallocated space is not supported", lblk, ino);
+            return -EOPNOTSUPP;
+        }
         return rc;
     }
 
     *pblk = start;
     *fresh_from = lblk;
     *fresh_until = lblk + got;
+    *fresh_start = start;
     return 0;
+}
+
+/*
+ * A write failed part-way: the blocks of the newly allocated run that were not
+ * written yet are mapped into the file but hold old data of other files. Overwrite
+ * them with zeros, so the file never shows that data.
+ */
+static void zero_unwritten_rest(struct fs *fs, uint64_t fresh_start, uint32_t fresh_from,
+                                uint32_t fresh_until, uint32_t first_unwritten)
+{
+    uint8_t *zeros = NULL;
+    uint32_t lblk = 0;
+
+    if (first_unwritten < fresh_from || first_unwritten >= fresh_until) {
+        return;
+    }
+    zeros = calloc(1, fs->block_size);
+    if (zeros == NULL) {
+        LOG_ERR("file_write: cannot clear the unwritten new blocks");
+        return;
+    }
+    for (lblk = first_unwritten; lblk < fresh_until; lblk++) {
+        uint64_t pblk = fresh_start + (lblk - fresh_from);
+
+        if (bdev_write(&fs->dev, pblk, zeros) < 0) {
+            LOG_ERR("file_write: cannot clear new block %llu", (unsigned long long)pblk);
+        }
+    }
+    free(zeros);
 }
 
 ssize_t file_write(struct fs *fs, uint32_t ino, const void *buf, size_t size, uint64_t off)
@@ -223,8 +268,10 @@ ssize_t file_write(struct fs *fs, uint32_t ino, const void *buf, size_t size, ui
     struct ext4_inode inode;
     const uint8_t *src = (const uint8_t *)buf;
     uint8_t *blk_buf = NULL;
-    uint64_t end = off + (uint64_t)size;
+    uint64_t max_bytes = MAX_LBLK_COUNT * (uint64_t)fs->block_size;
+    uint64_t end = 0;
     uint64_t last_lblk = 0;
+    uint64_t fresh_start = 0;
     uint32_t fresh_from = 0;
     uint32_t fresh_until = 0;
     size_t done = 0;
@@ -236,10 +283,12 @@ ssize_t file_write(struct fs *fs, uint32_t ino, const void *buf, size_t size, ui
     if (size == 0u) {
         return 0;
     }
-    last_lblk = (end - 1u) / fs->block_size;
-    if (last_lblk >= MAX_LBLK_COUNT) {
+    /* Check the range before adding, so off + size cannot wrap around. */
+    if (off >= max_bytes || (uint64_t)size > max_bytes - off) {
         return -EFBIG;
     }
+    end = off + (uint64_t)size;
+    last_lblk = (end - 1u) / fs->block_size;
 
     rc = inode_read(fs, ino, &inode);
     if (rc < 0) {
@@ -267,7 +316,7 @@ ssize_t file_write(struct fs *fs, uint32_t ino, const void *buf, size_t size, ui
         }
 
         rc = map_or_allocate(fs, ino, &inode, lblk, (uint32_t)last_lblk, &pblk, &fresh_from,
-                             &fresh_until);
+                             &fresh_until, &fresh_start);
         if (rc < 0) {
             break;
         }
@@ -290,6 +339,22 @@ ssize_t file_write(struct fs *fs, uint32_t ino, const void *buf, size_t size, ui
         done += n;
     }
     free(blk_buf);
+
+    if (rc < 0 && fresh_until > 0u) {
+        uint64_t first_unwritten = (off + (uint64_t)done) / fs->block_size;
+
+        if (done == 0u) {
+            /* Nothing was written: give the whole new run back (it is not mapped on disk). */
+            int frc = bfree(fs, fresh_start, fresh_until - fresh_from);
+
+            if (frc < 0) {
+                LOG_ERR("file_write: new blocks stay allocated after an error: %d", frc);
+            }
+        } else {
+            zero_unwritten_rest(fs, fresh_start, fresh_from, fresh_until,
+                                (uint32_t)first_unwritten);
+        }
+    }
 
     /* Record what was written, also after an error part-way (for example -ENOSPC). */
     if (done > 0u) {
@@ -354,9 +419,13 @@ int file_truncate(struct fs *fs, uint32_t ino, uint64_t new_size)
     if (fs->readonly) {
         return -EROFS;
     }
-    keep = (new_size + fs->block_size - 1u) / fs->block_size;
-    if (keep > MAX_LBLK_COUNT) {
+    /* Check the size before rounding, so the addition cannot wrap around. */
+    if (new_size > MAX_LBLK_COUNT * (uint64_t)fs->block_size) {
         return -EFBIG;
+    }
+    keep = new_size / fs->block_size;
+    if (new_size % fs->block_size != 0u) {
+        keep = keep + 1u;
     }
 
     rc = inode_read(fs, ino, &inode);
@@ -368,10 +437,12 @@ int file_truncate(struct fs *fs, uint32_t ino, uint64_t new_size)
     }
 
     /* Shrinking: free the blocks after the new end, then zero the tail (1.3). */
-    if (new_size < inode_size(&inode) && keep < MAX_LBLK_COUNT) {
-        rc = ext_remove_from(fs, ino, &inode, (uint32_t)keep);
-        if (rc < 0) {
-            return rc;
+    if (new_size < inode_size(&inode)) {
+        if (keep < MAX_LBLK_COUNT) {
+            rc = ext_remove_from(fs, ino, &inode, (uint32_t)keep);
+            if (rc < 0) {
+                return rc;
+            }
         }
         rc = zero_tail(fs, ino, &inode, new_size);
         if (rc < 0) {

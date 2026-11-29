@@ -144,6 +144,12 @@ static void test_write_and_truncate(void)
 
     /* Directories are not written this way. */
     CHECK_EQ(file_write(&fs, EXT4_ROOT_INO, data, 1, 0), -EISDIR);
+
+    /* Ranges past logical block 2^32 are refused before any addition can wrap. */
+    CHECK_EQ(file_write(&fs, ino, data, 2, UINT64_MAX), -EFBIG);
+    CHECK_EQ(file_write(&fs, ino, data, 2, 0x100000000ull * 4096u - 1u), -EFBIG);
+    CHECK_EQ(file_truncate(&fs, ino, UINT64_MAX), -EFBIG);
+    check_content(&fs, ino);
     close_fs(&fs);
 
     /* debugfs reads the same bytes, and e2fsck finds the image consistent. */
