@@ -108,6 +108,10 @@ int fs_stat_ino(struct fs *fs, uint32_t ino, struct stat *st)
     blocks_lo = le32(inode.i_blocks_lo);
     blocks_hi = le16(inode.l_i_blocks_high);
     st->st_blocks = (blkcnt_t)(blocks_lo | (blocks_hi << 32));
+    if ((le32(inode.i_flags) & EXT4_HUGE_FILE_FL) != 0u) {
+        /* huge_file: i_blocks counts file system blocks; st_blocks is in 512 bytes. */
+        st->st_blocks = st->st_blocks * (blkcnt_t)(fs->block_size / 512u);
+    }
     st->st_blksize = (blksize_t)fs->block_size;
 
     /* Each extension field is used only if i_extra_isize covers it. */

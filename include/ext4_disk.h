@@ -70,6 +70,8 @@
 #define EXT4_FEATURE_RO_COMPAT_ORPHAN_PRESENT 0x10000u
 
 #define EXT4_EXTENTS_FL 0x00080000u
+/* i_blocks counts file system blocks instead of 512-byte units (huge_file). */
+#define EXT4_HUGE_FILE_FL 0x00040000u
 
 #define EXT4_BG_INODE_UNINIT 0x0001u
 #define EXT4_BG_BLOCK_UNINIT 0x0002u

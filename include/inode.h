@@ -32,6 +32,14 @@ int inode_write(struct fs *fs, uint32_t ino, const struct ext4_inode *in);
 uint64_t inode_size(const struct ext4_inode *inode);
 
 /*
+ * Add count file system blocks (may be negative) to i_blocks, which counts
+ * 512-byte units: one 4 KiB block adds 8 (presentation 1.3, "Writing"). An inode
+ * with EXT4_HUGE_FILE_FL counts file system blocks instead: one block adds 1.
+ * fs: filesystem (for the block size). inode: inode to update in memory.
+ */
+void inode_add_blocks(const struct fs *fs, struct ext4_inode *inode, int64_t count);
+
+/*
  * Return true if inode is a directory (S_IFDIR).
  * inode: on-disk inode structure.
  */
