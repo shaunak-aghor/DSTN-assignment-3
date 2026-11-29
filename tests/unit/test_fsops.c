@@ -248,7 +248,7 @@ static void test_fs_mount_refuses(void)
 
     CHECK(fs_mount(&fs, "/tmp/does/not/exist.img", true) < 0);
 
-    /* An image whose journal needs recovery is refused until replay exists (M4). */
+    /* An image whose journal needs recovery cannot be mounted read-only (2.5). */
     CHECK_EQ(build_image(), 0);
     fd = open(img_path, O_RDWR);
     CHECK(fd >= 0);
@@ -262,7 +262,11 @@ static void test_fs_mount_refuses(void)
     CHECK_EQ(pwrite(fd, &sb, sizeof(sb), 1024), (ssize_t)sizeof(sb));
     close(fd);
 
-    CHECK_EQ(fs_mount(&fs, img_path, true), -EIO);
+    CHECK_EQ(fs_mount(&fs, img_path, true), -EROFS);
+
+    /* Writable: recovery runs (the log is empty here) and the mount succeeds. */
+    CHECK_EQ(fs_mount(&fs, img_path, false), 0);
+    fs_unmount(&fs);
     unlink(img_path);
 }
 
