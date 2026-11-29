@@ -46,7 +46,10 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    /* Build [prog, fixed options, MOUNTPOINT, user options]; IMAGE is not passed to FUSE. */
+    /*
+     * Build [prog, MOUNTPOINT, user options, fixed options]; IMAGE is not passed to FUSE.
+     * The fixed options come last, so a user "-o rw" cannot undo "-o ro".
+     */
     fuse_argc = argc - 1 + FIXED_OPTION_COUNT;
     fuse_argv = calloc((size_t)fuse_argc + 1u, sizeof(char *));
     if (fuse_argv == NULL) {
@@ -56,13 +59,13 @@ int main(int argc, char *argv[])
 
     fuse_argv[out] = argv[0];
     out++;
+    for (i = 2; i < argc; i++) {
+        fuse_argv[out] = argv[i];
+        out++;
+    }
     for (i = 0; i < FIXED_OPTION_COUNT; i++) {
         /* fuse_main does not modify its arguments; the cast only removes const. */
         fuse_argv[out] = (char *)fixed_options[i];
-        out++;
-    }
-    for (i = 2; i < argc; i++) {
-        fuse_argv[out] = argv[i];
         out++;
     }
 

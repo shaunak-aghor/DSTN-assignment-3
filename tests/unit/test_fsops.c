@@ -7,6 +7,7 @@
 #include "super.h"
 
 #include <fcntl.h>
+#include <sys/sysmacros.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -182,6 +183,47 @@ static void test_fsops_read_side(void)
     unlink(img_path);
 }
 
+/* Device numbers and timestamps are decoded like the kernel does. */
+static void test_stat_devices_and_times(void)
+{
+    char cmd[512];
+    struct fs fs;
+    struct stat st;
+
+    CHECK_EQ(build_image(), 0);
+    snprintf(cmd, sizeof(cmd),
+             "debugfs -w -f - %s >/dev/null 2>&1 <<'EOF'\n"
+             "mknod null c 1 3\n"
+             "mknod big b 300 1000\n"
+             "sif docs/a.txt mtime 0xffffffff\n"
+             "sif docs/a.txt mtime_extra 0\n"
+             "sif docs/a.txt ctime 1\n"
+             "sif docs/a.txt ctime_extra 1\n"
+             "EOF",
+             img_path);
+    CHECK_EQ(system(cmd), 0);
+
+    CHECK_EQ(fs_mount(&fs, img_path, true), 0);
+    CHECK_EQ(fs_getattr(&fs, "/null", &st), 0);
+    CHECK(S_ISCHR(st.st_mode));
+    CHECK_EQ(major(st.st_rdev), 1u);
+    CHECK_EQ(minor(st.st_rdev), 3u);
+    CHECK_EQ(fs_getattr(&fs, "/big", &st), 0);
+    CHECK(S_ISBLK(st.st_mode));
+    CHECK_EQ(major(st.st_rdev), 300u);
+    /* Major 300 does not fit the old 8-bit encoding, so this tests the new one. */
+    CHECK_EQ(minor(st.st_rdev), 1000u);
+
+    /* 0xffffffff is one second before 1970; epoch bits 1 add 2^32 seconds. */
+    CHECK_EQ(fs_getattr(&fs, "/docs/a.txt", &st), 0);
+    CHECK_EQ(st.st_mtim.tv_sec, (time_t)-1);
+    CHECK_EQ(st.st_ctim.tv_sec, (time_t)4294967297ll);
+    CHECK_EQ(st.st_rdev, (dev_t)0);
+
+    fs_unmount(&fs);
+    unlink(img_path);
+}
+
 static void test_fs_mount_refuses(void)
 {
     struct fs fs;
@@ -212,6 +254,7 @@ static void test_fs_mount_refuses(void)
 int main(void)
 {
     RUN_TEST(test_fsops_read_side);
+    RUN_TEST(test_stat_devices_and_times);
     RUN_TEST(test_fs_mount_refuses);
     TEST_SUMMARY();
 }

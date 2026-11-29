@@ -10,6 +10,7 @@
 #include "super.h"
 
 #include <string.h>
+#include <sys/sysmacros.h>
 
 /* The *_extra time fields exist only if i_extra_isize reaches past i_atime_extra. */
 #define EXTRA_ISIZE_WITH_TIMES 16u
@@ -20,6 +21,44 @@ static long extra_to_nsec(uint32_t extra)
     uint32_t nsec = extra >> 2;
 
     return (long)nsec;
+}
+
+/*
+ * Seconds of an ext4 timestamp: the 32-bit base is signed (dates before 1970), and
+ * bits 0..1 of the *_extra field add multiples of 2^32 seconds (ext4 documentation,
+ * "Inode Timestamps").
+ */
+static time_t decode_seconds(uint32_t base, uint32_t extra, bool has_extra)
+{
+    int64_t seconds = (int64_t)(int32_t)base;
+    int64_t epoch_bits = 0;
+
+    if (has_extra) {
+        epoch_bits = (int64_t)(extra & 3u);
+        seconds = seconds + epoch_bits * 4294967296ll;
+    }
+    return (time_t)seconds;
+}
+
+/*
+ * Device number of a character or block device inode. The old encoding is in
+ * i_block[0] (8-bit major and minor); the new one in i_block[1] (Linux new_encode_dev).
+ */
+static dev_t decode_device(const struct ext4_inode *inode)
+{
+    uint32_t old_dev = le32(inode->i_block[0]);
+    uint32_t new_dev = le32(inode->i_block[1]);
+    uint32_t major_num = 0;
+    uint32_t minor_num = 0;
+
+    if (old_dev != 0u) {
+        major_num = (old_dev >> 8) & 0xFFu;
+        minor_num = old_dev & 0xFFu;
+    } else {
+        major_num = (new_dev & 0xFFF00u) >> 8;
+        minor_num = (new_dev & 0xFFu) | ((new_dev >> 12) & 0xFFF00u);
+    }
+    return makedev(major_num, minor_num);
 }
 
 int fs_stat_ino(struct fs *fs, uint32_t ino, struct stat *st)
@@ -53,6 +92,9 @@ int fs_stat_ino(struct fs *fs, uint32_t ino, struct stat *st)
     st->st_gid = (gid_t)(gid_lo | (gid_hi << 16));
 
     st->st_size = (off_t)inode_size(&inode);
+    if (S_ISCHR(st->st_mode) || S_ISBLK(st->st_mode)) {
+        st->st_rdev = decode_device(&inode);
+    }
 
     /* i_blocks counts 512-byte units (1.1). */
     blocks_lo = le32(inode.i_blocks_lo);
@@ -60,10 +102,13 @@ int fs_stat_ino(struct fs *fs, uint32_t ino, struct stat *st)
     st->st_blocks = (blkcnt_t)(blocks_lo | (blocks_hi << 32));
     st->st_blksize = (blksize_t)fs->block_size;
 
-    st->st_atim.tv_sec = (time_t)le32(inode.i_atime);
-    st->st_mtim.tv_sec = (time_t)le32(inode.i_mtime);
-    st->st_ctim.tv_sec = (time_t)le32(inode.i_ctime);
     has_extra_times = le16(inode.i_extra_isize) >= EXTRA_ISIZE_WITH_TIMES;
+    st->st_atim.tv_sec = decode_seconds(le32(inode.i_atime), le32(inode.i_atime_extra),
+                                        has_extra_times);
+    st->st_mtim.tv_sec = decode_seconds(le32(inode.i_mtime), le32(inode.i_mtime_extra),
+                                        has_extra_times);
+    st->st_ctim.tv_sec = decode_seconds(le32(inode.i_ctime), le32(inode.i_ctime_extra),
+                                        has_extra_times);
     if (has_extra_times) {
         st->st_atim.tv_nsec = extra_to_nsec(le32(inode.i_atime_extra));
         st->st_mtim.tv_nsec = extra_to_nsec(le32(inode.i_mtime_extra));
