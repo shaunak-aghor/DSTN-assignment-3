@@ -126,7 +126,7 @@ assert_debugfs_cat() {
     # debugfs prints nothing and exits 0 for a missing file, so check that it exists.
     assert_debugfs_type "$img" "$path" regular
 
-    if ! debugfs -R "cat $path" "$img" 2>/dev/null >"$WORK_DIR/debugfs.out"; then
+    if ! debugfs -R "cat \"$path\"" "$img" 2>/dev/null >"$WORK_DIR/debugfs.out"; then
         fail "debugfs cat $path failed"
     fi
     if ! cmp -s "$WORK_DIR/debugfs.out" "$expected_file"; then
@@ -142,7 +142,7 @@ assert_debugfs_type() {
     local expected=$3
     local actual
 
-    actual=$(debugfs -R "stat $path" "$img" 2>/dev/null | sed -n 's/.*Type: \([a-z]*\).*/\1/p')
+    actual=$(debugfs -R "stat \"$path\"" "$img" 2>/dev/null | sed -n 's/.*Type: \([a-z]*\).*/\1/p')
     if [ "$actual" != "$expected" ]; then
         fail "debugfs: $path has type '$actual', expected '$expected'"
     fi
@@ -153,7 +153,7 @@ debugfs_ino() {
     local img=$1
     local path=$2
 
-    debugfs -R "stat $path" "$img" 2>/dev/null | sed -n 's/^Inode: \([0-9]*\).*/\1/p'
+    debugfs -R "stat \"$path\"" "$img" 2>/dev/null | sed -n 's/^Inode: \([0-9]*\).*/\1/p'
 }
 
 # Report success; call at the end of every test.
