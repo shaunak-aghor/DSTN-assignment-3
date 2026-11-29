@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  hello:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Say hello
+        run: echo "Hello from $(uname -a)"
+
+      - name: Is FUSE available?
+        run: ls -l /dev/fuse
+
+      - name: Are the ext4 tools installed?
+        run: which mkfs.ext4 e2fsck debugfs || echo "not installed"
+
+      - name: Which compiler?
+        run: gcc --version
