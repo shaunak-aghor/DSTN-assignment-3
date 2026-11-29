@@ -342,7 +342,7 @@ static void root_insert_index(uint8_t *root, uint32_t lblk, uint64_t leaf)
 /*
  * Leaf k is full: move its upper half into a new leaf block (presentation 1.3).
  * The halves are taken from the leaf's actual entry count (170 + 170 for a full
- * 4 KiB leaf), so a leaf with a smaller eh_max from another image also splits safely.
+ * 4 KiB leaf).
  */
 static int split_leaf(struct fs *fs, uint32_t seed, struct ext4_inode *inode, uint32_t k,
                       uint8_t *leaf)
@@ -356,6 +356,12 @@ static int split_leaf(struct fs *fs, uint32_t seed, struct ext4_inode *inode, ui
     uint64_t n = 0;
     uint32_t got = 0;
     int rc = 0;
+
+    /* Only a full 340-entry leaf is split (insert_depth1 raises a smaller eh_max). */
+    if (entries < 2u) {
+        LOG_ERR("extent: leaf block %llu cannot be split", (unsigned long long)leaf_blk);
+        return -EIO;
+    }
 
     /* A fifth index would need depth 2, which is outside our scope. */
     if (node_entries(root) >= EXT_ROOT_MAX) {
@@ -422,6 +428,11 @@ static int insert_depth1(struct fs *fs, uint32_t seed, struct ext4_inode *inode,
     if (rc == 0) {
         /* The node's own eh_max is the limit (it is at most 340, checked on read). */
         rc = leaf_insert(leaf, node_max(leaf), r);
+    }
+    if (rc == -ENOSPC && node_max(leaf) < EXT_BLOCK_MAX) {
+        /* A leaf from another image with a small eh_max: the block has room for 340. */
+        set_le16(leaf + 4, (uint16_t)EXT_BLOCK_MAX);
+        rc = leaf_insert(leaf, EXT_BLOCK_MAX, r);
     }
     if (rc == -ENOSPC) {
         rc = split_leaf(fs, seed, inode, k, leaf);
