@@ -50,4 +50,60 @@ void sb_set_free_blocks_count(struct ext4_super_block *sb, uint64_t count);
  */
 int sb_load(struct fs *fs);
 
+/*
+ * Load all group descriptors from the block after the superblock into fs->gd
+ * and verify each descriptor's checksum when metadata_csum is enabled.
+ * fs: filesystem state with superblock already loaded via sb_load().
+ * Returns 0 on success or a negative errno (-ENOMEM, -EIO) on failure.
+ */
+int gdt_load(struct fs *fs);
+
+/*
+ * Free the in-memory group descriptor table in fs->gd.
+ * fs: filesystem state.
+ */
+void gdt_free(struct fs *fs);
+
+/*
+ * Return a pointer to the group descriptor for group, or NULL if out of range.
+ * fs:    filesystem state with GDT loaded.
+ * group: 0-based block group index.
+ */
+struct ext4_group_desc *gd_get(const struct fs *fs, uint32_t group);
+
+/*
+ * Return the block bitmap block number for group (0 if group is invalid).
+ * fs:    filesystem state with GDT loaded.
+ * group: 0-based block group index.
+ */
+uint32_t gd_block_bitmap(const struct fs *fs, uint32_t group);
+
+/*
+ * Return the inode bitmap block number for group (0 if group is invalid).
+ * fs:    filesystem state with GDT loaded.
+ * group: 0-based block group index.
+ */
+uint32_t gd_inode_bitmap(const struct fs *fs, uint32_t group);
+
+/*
+ * Return the inode table start block number for group (0 if group is invalid).
+ * fs:    filesystem state with GDT loaded.
+ * group: 0-based block group index.
+ */
+uint32_t gd_inode_table(const struct fs *fs, uint32_t group);
+
+/*
+ * Return the first block number of block group g.
+ * fs:    filesystem state with superblock loaded.
+ * group: 0-based block group index.
+ */
+uint32_t group_first_block(const struct fs *fs, uint32_t group);
+
+/*
+ * Return true if block group g holds a superblock and GDT copy under sparse_super
+ * (groups 0, 1, and powers of 3, 5, and 7).
+ * group: 0-based block group index.
+ */
+bool group_has_super(uint32_t group);
+
 #endif
