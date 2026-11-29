@@ -117,4 +117,9 @@ int fs_link(struct fs *fs, const char *existing_path, const char *new_path);
 int fs_symlink(struct fs *fs, const char *target, const char *link_path,
                const struct fs_caller *who);
 
+/*
+ * rename(2) from FUSE; flags as RENAME_NOREPLACE / RENAME_EXCHANGE.
+ */
+int fs_rename(struct fs *fs, const char *old_path, const char *new_path, uint32_t flags);
+
 #endif

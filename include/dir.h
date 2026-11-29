@@ -85,4 +85,11 @@ int dir_init(struct fs *fs, uint32_t dir_ino, struct ext4_inode *dir, uint32_t p
  */
 int dir_is_empty(struct fs *fs, uint32_t dir_ino);
 
+/*
+ * Point the ".." entry of directory dir_ino to new_parent (used by rename when a
+ * directory moves to another parent). ".." is the second entry of the first block.
+ * Returns 0 or a negative errno.
+ */
+int dir_set_dotdot(struct fs *fs, uint32_t dir_ino, uint32_t new_parent);
+
 #endif

@@ -466,3 +466,26 @@ int file_truncate(struct fs *fs, uint32_t ino, uint64_t new_size)
     touch_mtime_ctime(&inode);
     return inode_write(fs, ino, &inode);
 }
+
+int file_release(struct fs *fs, uint32_t ino, bool is_dir)
+{
+    struct ext4_inode inode;
+    int rc = inode_read(fs, ino, &inode);
+
+    if (rc < 0) {
+        return rc;
+    }
+    if (inode_uses_extents(&inode)) {
+        rc = ext_remove_from(fs, ino, &inode, 0u);
+        if (rc < 0) {
+            return rc;
+        }
+    }
+    set_le16(&inode.i_links_count, 0u);
+    set_inode_size(&inode, 0u);
+    rc = inode_write(fs, ino, &inode);
+    if (rc < 0) {
+        return rc;
+    }
+    return ifree(fs, ino, is_dir);
+}
