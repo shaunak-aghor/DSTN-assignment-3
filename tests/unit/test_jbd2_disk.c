@@ -49,22 +49,51 @@ static void test_jbd2_superblock_parse(void)
     CHECK_EQ(be32(jsb.s_start), 0u);
 }
 
+/*
+ * Find the journal superblock in small.img: the first block that starts with
+ * the JBD2 magic and has block type "superblock v2". Searching keeps the test
+ * independent of where mkfs placed the journal.
+ */
 static void test_jbd2_small_img(void)
 {
     FILE *fp = fopen("tests/images/small.img", "rb");
     journal_superblock_t jsb;
+    long block = 0;
+    long block_count = 0;
+    int found = 0;
 
+    CHECK(fp != NULL);
     if (fp == NULL) {
         return;
     }
 
-    /* Journal inode 8 starts at block 521 in small.img (4096-byte blocks). */
-    CHECK_EQ(fseek(fp, 521L * 4096L, SEEK_SET), 0);
-    CHECK_EQ(fread(&jsb, sizeof(jsb), 1, fp), (size_t)1);
+    CHECK_EQ(fseek(fp, 0L, SEEK_END), 0);
+    block_count = ftell(fp) / 4096L;
+
+    for (block = 0; block < block_count; block++) {
+        uint32_t magic = 0;
+        uint32_t type = 0;
+
+        if (fseek(fp, block * 4096L, SEEK_SET) != 0) {
+            break;
+        }
+        if (fread(&jsb, sizeof(jsb), 1, fp) != 1) {
+            break;
+        }
+        magic = be32(jsb.s_header.h_magic);
+        type = be32(jsb.s_header.h_blocktype);
+        if (magic == JBD2_MAGIC_NUMBER && type == JBD2_SUPERBLOCK_V2) {
+            found = 1;
+            break;
+        }
+    }
     fclose(fp);
 
-    CHECK_EQ(be32(jsb.s_header.h_magic), JBD2_MAGIC_NUMBER);
-    CHECK_EQ(be32(jsb.s_header.h_blocktype), JBD2_SUPERBLOCK_V2);
+    CHECK(found);
+    if (!found) {
+        return;
+    }
+
     CHECK_EQ(be32(jsb.s_blocksize), 4096u);
     CHECK_EQ(be32(jsb.s_maxlen), 1024u);
     CHECK_EQ(be32(jsb.s_first), 1u);
