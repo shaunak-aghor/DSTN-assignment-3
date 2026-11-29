@@ -55,6 +55,8 @@ static void test_dir_root_and_debugfs_mkdir(void)
     struct collect_ctx ctx;
     uint32_t found = 0;
 
+    /* make test creates the images first; a missing image is a failure. */
+    CHECK(access("tests/images/base.img", F_OK) == 0);
     if (access("tests/images/base.img", F_OK) != 0) {
         return;
     }
@@ -105,6 +107,8 @@ static void test_dir_corrupt_reclen(void)
     uint32_t seed = 0;
     uint32_t found = 0;
 
+    /* make test creates the images first; a missing image is a failure. */
+    CHECK(access("tests/images/small.img", F_OK) == 0);
     if (access("tests/images/small.img", F_OK) != 0) {
         return;
     }

@@ -36,6 +36,8 @@ static void test_file_read_debugfs_cat(void)
     uint32_t ino = 0;
     size_t i = 0;
 
+    /* make test creates the images first; a missing image is a failure. */
+    CHECK(access("tests/images/small.img", F_OK) == 0);
     if (access("tests/images/small.img", F_OK) != 0) {
         return;
     }

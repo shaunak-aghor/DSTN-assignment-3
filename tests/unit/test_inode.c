@@ -35,6 +35,8 @@ static void test_inode_base_image(void)
     struct ext4_inode lpf;
     struct ext4_inode bad;
 
+    /* make test creates the images first; a missing image is a failure. */
+    CHECK(access("tests/images/base.img", F_OK) == 0);
     if (access("tests/images/base.img", F_OK) != 0) {
         return;
     }
