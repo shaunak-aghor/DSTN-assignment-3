@@ -1,12 +1,16 @@
 #include "file.h"
+#include "alloc.h"
 #include "blockdev.h"
+#include "byteorder.h"
 #include "extent.h"
 #include "fs.h"
 #include "inode.h"
 #include "log.h"
+#include "super.h"
 
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 ssize_t file_read(struct fs *fs, uint32_t ino, void *buf, size_t size, uint64_t off)
 {
@@ -93,4 +97,289 @@ ssize_t file_read(struct fs *fs, uint32_t ino, void *buf, size_t size, uint64_t 
 
     free(blk_buf);
     return (ssize_t)done;
+}
+
+/* Largest logical block number plus one (logical block numbers are 32 bits). */
+#define MAX_LBLK_COUNT 0x100000000ull
+
+static void set_inode_size(struct ext4_inode *inode, uint64_t size)
+{
+    set_le32(&inode->i_size_lo, (uint32_t)(size & 0xFFFFFFFFu));
+    set_le32(&inode->i_size_high, (uint32_t)(size >> 32));
+}
+
+static void touch_mtime_ctime(struct ext4_inode *inode)
+{
+    uint32_t now = (uint32_t)time(NULL);
+
+    set_le32(&inode->i_mtime, now);
+    set_le32(&inode->i_ctime, now);
+}
+
+/*
+ * goal(inode, L) of presentation 1.3: if block L - 1 is mapped to p, the goal is
+ * p + 1, so the new blocks continue that extent. Otherwise the first block of the
+ * inode's group, so the data is near its inode.
+ */
+static int choose_goal(struct fs *fs, uint32_t ino, const struct ext4_inode *inode,
+                       uint32_t lblk, uint64_t *goal)
+{
+    uint32_t inodes_per_group = le32(fs->sb.s_inodes_per_group);
+    uint32_t group = (ino - 1u) / inodes_per_group;
+    uint64_t prev = 0;
+    uint32_t len = 0;
+    int rc = 0;
+
+    if (lblk > 0u) {
+        rc = ext_map(fs, ino, inode, lblk - 1u, &prev, &len);
+        if (rc < 0) {
+            return rc;
+        }
+        if (prev != 0u) {
+            *goal = prev + 1u;
+            return 0;
+        }
+    }
+    *goal = group_first_block(fs, group);
+    return 0;
+}
+
+/* Count unmapped blocks from lblk on, up to last_lblk, stopping at a mapped block. */
+static int count_unmapped(struct fs *fs, uint32_t ino, const struct ext4_inode *inode,
+                          uint32_t lblk, uint32_t last_lblk, uint32_t *count)
+{
+    uint32_t n = 0;
+    uint32_t cur = lblk;
+
+    while (cur <= last_lblk && n < EXT_MAX_LEN) {
+        uint64_t pblk = 0;
+        uint32_t len = 0;
+        int rc = ext_map(fs, ino, inode, cur, &pblk, &len);
+
+        if (rc < 0) {
+            return rc;
+        }
+        if (pblk != 0u) {
+            break;
+        }
+        n++;
+        if (cur == last_lblk) {
+            break;
+        }
+        cur++;
+    }
+    *count = n;
+    return 0;
+}
+
+/*
+ * Map logical block lblk, allocating it (and the following unmapped blocks of the
+ * write, as one run) if it is a hole. *fresh_until is the first logical block after
+ * the newly allocated run; blocks before it in that run have no old data.
+ */
+static int map_or_allocate(struct fs *fs, uint32_t ino, struct ext4_inode *inode,
+                           uint32_t lblk, uint32_t last_lblk, uint64_t *pblk,
+                           uint32_t *fresh_from, uint32_t *fresh_until)
+{
+    uint64_t goal = 0;
+    uint64_t start = 0;
+    uint32_t want = 0;
+    uint32_t got = 0;
+    uint32_t len = 0;
+    int rc = 0;
+
+    rc = ext_map(fs, ino, inode, lblk, pblk, &len);
+    if (rc < 0 || *pblk != 0u) {
+        return rc;
+    }
+
+    /* Ask for all the blocks the write still needs, so it gets one long extent. */
+    rc = count_unmapped(fs, ino, inode, lblk, last_lblk, &want);
+    if (rc < 0) {
+        return rc;
+    }
+    rc = choose_goal(fs, ino, inode, lblk, &goal);
+    if (rc < 0) {
+        return rc;
+    }
+    rc = balloc(fs, goal, want, &start, &got);
+    if (rc < 0) {
+        return rc;
+    }
+    rc = ext_insert(fs, ino, inode, lblk, got, start);
+    if (rc < 0) {
+        bfree(fs, start, got);
+        return rc;
+    }
+
+    *pblk = start;
+    *fresh_from = lblk;
+    *fresh_until = lblk + got;
+    return 0;
+}
+
+ssize_t file_write(struct fs *fs, uint32_t ino, const void *buf, size_t size, uint64_t off)
+{
+    struct ext4_inode inode;
+    const uint8_t *src = (const uint8_t *)buf;
+    uint8_t *blk_buf = NULL;
+    uint64_t end = off + (uint64_t)size;
+    uint64_t last_lblk = 0;
+    uint32_t fresh_from = 0;
+    uint32_t fresh_until = 0;
+    size_t done = 0;
+    int rc = 0;
+
+    if (fs->readonly) {
+        return -EROFS;
+    }
+    if (size == 0u) {
+        return 0;
+    }
+    last_lblk = (end - 1u) / fs->block_size;
+    if (last_lblk >= MAX_LBLK_COUNT) {
+        return -EFBIG;
+    }
+
+    rc = inode_read(fs, ino, &inode);
+    if (rc < 0) {
+        return rc;
+    }
+    if (inode_is_dir(&inode)) {
+        return -EISDIR;
+    }
+
+    blk_buf = malloc(fs->block_size);
+    if (blk_buf == NULL) {
+        return -ENOMEM;
+    }
+
+    while (done < size) {
+        uint64_t cur = off + (uint64_t)done;
+        uint32_t lblk = (uint32_t)(cur / fs->block_size);
+        size_t boff = (size_t)(cur % fs->block_size);
+        size_t n = (size_t)fs->block_size - boff;
+        uint64_t pblk = 0;
+        bool fresh = false;
+
+        if (n > size - done) {
+            n = size - done;
+        }
+
+        rc = map_or_allocate(fs, ino, &inode, lblk, (uint32_t)last_lblk, &pblk, &fresh_from,
+                             &fresh_until);
+        if (rc < 0) {
+            break;
+        }
+
+        /* A new block has no old data: start from zeros. Otherwise keep the old bytes. */
+        fresh = lblk >= fresh_from && lblk < fresh_until;
+        if (fresh || n == fs->block_size) {
+            memset(blk_buf, 0, fs->block_size);
+        } else {
+            rc = bdev_read(&fs->dev, pblk, blk_buf);
+            if (rc < 0) {
+                break;
+            }
+        }
+        memcpy(blk_buf + boff, src + done, n);
+        rc = bdev_write(&fs->dev, pblk, blk_buf);
+        if (rc < 0) {
+            break;
+        }
+        done += n;
+    }
+    free(blk_buf);
+
+    /* Record what was written, also after an error part-way (for example -ENOSPC). */
+    if (done > 0u) {
+        uint64_t written_end = off + (uint64_t)done;
+
+        if (written_end > inode_size(&inode)) {
+            set_inode_size(&inode, written_end);
+        }
+        touch_mtime_ctime(&inode);
+    }
+    if (done > 0u || rc == 0) {
+        int wrc = inode_write(fs, ino, &inode);
+
+        if (wrc < 0) {
+            return wrc;
+        }
+    }
+    if (done == 0u && rc < 0) {
+        return rc;
+    }
+    return (ssize_t)done;
+}
+
+/* Zero the bytes of the last block after new_size, so a later grow reads zeros there. */
+static int zero_tail(struct fs *fs, uint32_t ino, const struct ext4_inode *inode,
+                     uint64_t new_size)
+{
+    uint32_t boff = (uint32_t)(new_size % fs->block_size);
+    uint32_t lblk = (uint32_t)(new_size / fs->block_size);
+    uint64_t pblk = 0;
+    uint32_t len = 0;
+    uint8_t *blk_buf = NULL;
+    int rc = 0;
+
+    if (boff == 0u) {
+        return 0;
+    }
+    rc = ext_map(fs, ino, inode, lblk, &pblk, &len);
+    if (rc < 0 || pblk == 0u) {
+        return rc;
+    }
+
+    blk_buf = malloc(fs->block_size);
+    if (blk_buf == NULL) {
+        return -ENOMEM;
+    }
+    rc = bdev_read(&fs->dev, pblk, blk_buf);
+    if (rc == 0) {
+        memset(blk_buf + boff, 0, fs->block_size - boff);
+        rc = bdev_write(&fs->dev, pblk, blk_buf);
+    }
+    free(blk_buf);
+    return rc;
+}
+
+int file_truncate(struct fs *fs, uint32_t ino, uint64_t new_size)
+{
+    struct ext4_inode inode;
+    uint64_t keep = 0;
+    int rc = 0;
+
+    if (fs->readonly) {
+        return -EROFS;
+    }
+    keep = (new_size + fs->block_size - 1u) / fs->block_size;
+    if (keep > MAX_LBLK_COUNT) {
+        return -EFBIG;
+    }
+
+    rc = inode_read(fs, ino, &inode);
+    if (rc < 0) {
+        return rc;
+    }
+    if (inode_is_dir(&inode)) {
+        return -EISDIR;
+    }
+
+    /* Shrinking: free the blocks after the new end, then zero the tail (1.3). */
+    if (new_size < inode_size(&inode) && keep < MAX_LBLK_COUNT) {
+        rc = ext_remove_from(fs, ino, &inode, (uint32_t)keep);
+        if (rc < 0) {
+            return rc;
+        }
+        rc = zero_tail(fs, ino, &inode, new_size);
+        if (rc < 0) {
+            return rc;
+        }
+    }
+
+    set_inode_size(&inode, new_size);
+    touch_mtime_ctime(&inode);
+    return inode_write(fs, ino, &inode);
 }
