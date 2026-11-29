@@ -1,11 +1,20 @@
 #include "fuse_ops.h"
 #include "common.h"
+#include "fs.h"
 #include "log.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
+
+/*
+ * Options always passed to FUSE:
+ *   -s                      single-threaded (AGENTS.md, section 3)
+ *   -o ro                   read-only until writing is implemented (milestone M2)
+ *   -o default_permissions  the kernel checks permission bits from getattr
+ */
+static const char *const fixed_options[] = {"-s", "-o", "ro", "-o", "default_permissions"};
+#define FIXED_OPTION_COUNT 5
 
 static void print_usage(const char *prog)
 {
@@ -15,9 +24,10 @@ static void print_usage(const char *prog)
 int main(int argc, char *argv[])
 {
     const char *image_path = NULL;
-    struct stat st;
+    struct fs fs;
     char **fuse_argv = NULL;
     int fuse_argc = 0;
+    int out = 0;
     int i = 0;
     int rc = 0;
 
@@ -27,28 +37,40 @@ int main(int argc, char *argv[])
         print_usage(argv[0]);
         return 2;
     }
-
     image_path = argv[1];
-    if (stat(image_path, &st) != 0) {
-        LOG_ERR("cannot access image '%s': %s", image_path, strerror(errno));
-        fprintf(stderr, "%s: cannot access '%s': %s\n", argv[0], image_path, strerror(errno));
+
+    /* Run the mount sequence before FUSE starts, so a bad image is never mounted (2.5). */
+    rc = fs_mount(&fs, image_path, true);
+    if (rc < 0) {
+        fprintf(stderr, "%s: cannot mount '%s': %s\n", argv[0], image_path, strerror(-rc));
         return 1;
     }
 
-    /* Build [prog, "-s", MOUNTPOINT, ...options] to enforce single-threaded mode. */
-    fuse_argc = argc;
+    /*
+     * Build [prog, MOUNTPOINT, user options, fixed options]; IMAGE is not passed to FUSE.
+     * The fixed options come last, so a user "-o rw" cannot undo "-o ro".
+     */
+    fuse_argc = argc - 1 + FIXED_OPTION_COUNT;
     fuse_argv = calloc((size_t)fuse_argc + 1u, sizeof(char *));
     if (fuse_argv == NULL) {
+        fs_unmount(&fs);
         return 1;
     }
 
-    fuse_argv[0] = argv[0];
-    fuse_argv[1] = "-s";
+    fuse_argv[out] = argv[0];
+    out++;
     for (i = 2; i < argc; i++) {
-        fuse_argv[i] = argv[i];
+        fuse_argv[out] = argv[i];
+        out++;
+    }
+    for (i = 0; i < FIXED_OPTION_COUNT; i++) {
+        /* fuse_main does not modify its arguments; the cast only removes const. */
+        fuse_argv[out] = (char *)fixed_options[i];
+        out++;
     }
 
-    rc = fuse_main(fuse_argc, fuse_argv, ext4_fuse_ops(), NULL);
+    /* fs_unmount is called by the destroy callback when FUSE stops. */
+    rc = fuse_main(fuse_argc, fuse_argv, ext4_fuse_ops(), &fs);
     free(fuse_argv);
     return rc;
 }
