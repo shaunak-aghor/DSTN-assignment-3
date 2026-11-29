@@ -78,9 +78,9 @@ cmp "$MNT/sparse.bin" "$data/sparse.bin" || fail "sparse.bin differs"
 cmp "$MNT/hardlink.txt" "$data/small.txt" || fail "hardlink.txt differs"
 assert_debugfs_cat "$img" /docs/large.bin "$MNT/docs/large.bin"
 
-# Reads at unaligned offsets that cross a block boundary.
-dd if="$MNT/docs/large.bin" bs=1 skip=4090 count=20 status=none >"$WORK_DIR/part.ours"
-dd if="$data/large.bin" bs=1 skip=4090 count=20 status=none >"$WORK_DIR/part.src"
+# One 20-byte read at an unaligned offset that crosses a block boundary (direct_io).
+dd if="$MNT/docs/large.bin" bs=20 skip=4090 count=1 iflag=skip_bytes status=none >"$WORK_DIR/part.ours"
+dd if="$data/large.bin" bs=20 skip=4090 count=1 iflag=skip_bytes status=none >"$WORK_DIR/part.src"
 cmp "$WORK_DIR/part.ours" "$WORK_DIR/part.src" || fail "unaligned read differs"
 
 # 4. Symbolic links: targets, and paths that go through them.
