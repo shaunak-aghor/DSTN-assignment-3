@@ -92,6 +92,10 @@ static int sb_validate_geometry(const struct ext4_super_block *sb, uint32_t *out
 
     blocks_count = sb_blocks_count(sb);
     first_data = le32(sb->s_first_data_block);
+    if (block_size == 1024u && first_data == 0u) {
+        LOG_ERR("superblock: s_first_data_block must be >= 1 for 1024-byte blocks");
+        return -EINVAL;
+    }
     if (blocks_count <= first_data) {
         LOG_ERR("superblock: bad blocks_count=%llu first_data=%u",
                 (unsigned long long)blocks_count, first_data);
@@ -113,6 +117,9 @@ int sb_load(struct fs *fs)
     uint32_t n_groups = 0;
     uint32_t incompat = 0;
     uint32_t ro_compat = 0;
+    bool readonly = fs->readonly;
+    bool has_csum = false;
+    uint32_t fs_seed = 0;
     int rc = 0;
 
     rc = bdev_read_bytes(&fs->dev, 1024u, sizeof(sb), &sb);
@@ -142,21 +149,24 @@ int sb_load(struct fs *fs)
     if ((ro_compat & ~EXT4_SUPPORTED_RO_COMPAT) != 0u) {
         LOG_WARN("superblock: unknown ro_compat flags 0x%08x, mounting read-only",
                  ro_compat & ~EXT4_SUPPORTED_RO_COMPAT);
-        fs->readonly = true;
+        readonly = true;
     }
 
-    fs->has_csum = (ro_compat & EXT4_FEATURE_RO_COMPAT_METADATA_CSUM) != 0u;
-    if (fs->has_csum) {
+    has_csum = (ro_compat & EXT4_FEATURE_RO_COMPAT_METADATA_CSUM) != 0u;
+    if (has_csum) {
         if (!csum_sb_verify(&sb)) {
             LOG_ERR("superblock: checksum mismatch");
             return -EIO;
         }
-        fs->fs_seed = csum_fs_seed(sb.s_uuid);
+        fs_seed = csum_fs_seed(sb.s_uuid);
     }
 
     fs->sb = sb;
     fs->block_size = block_size;
     fs->inode_size = inode_size;
     fs->n_groups = n_groups;
+    fs->readonly = readonly;
+    fs->has_csum = has_csum;
+    fs->fs_seed = fs_seed;
     return 0;
 }
