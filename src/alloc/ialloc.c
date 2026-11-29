@@ -70,6 +70,7 @@ static void add_sb_free_inodes(struct fs *fs, int delta)
 static int take_inode_in_group(struct fs *fs, uint32_t g, bool is_dir, uint32_t *bit_out)
 {
     struct ext4_group_desc *gd = &fs->gd[g];
+    struct ext4_group_desc saved_gd;
     uint32_t inodes_per_group = le32(fs->sb.s_inodes_per_group);
     uint32_t unused = le16(gd->bg_itable_unused_lo);
     uint32_t first_unused = inodes_per_group - unused;
@@ -99,6 +100,7 @@ static int take_inode_in_group(struct fs *fs, uint32_t g, bool is_dir, uint32_t 
     }
 
     /* Step 3 and 4: set the bit and update the descriptor counts. */
+    saved_gd = *gd;
     bmp_set(bitmap, bit);
     add_le16(&gd->bg_free_inodes_count_lo, -1);
     if (is_dir) {
@@ -112,6 +114,8 @@ static int take_inode_in_group(struct fs *fs, uint32_t g, bool is_dir, uint32_t 
     rc = bmp_store_inode(fs, g, bitmap);
     free(bitmap);
     if (rc < 0) {
+        /* Leave the in-memory counts as they were (AGENTS.md, section 5). */
+        *gd = saved_gd;
         return rc;
     }
 
@@ -122,6 +126,7 @@ static int take_inode_in_group(struct fs *fs, uint32_t g, bool is_dir, uint32_t 
 int ialloc(struct fs *fs, uint32_t parent, bool is_dir, uint32_t *ino)
 {
     struct ext4_inode zero;
+    struct ext4_super_block saved_sb;
     uint32_t inodes_per_group = le32(fs->sb.s_inodes_per_group);
     uint32_t parent_group = inode_group(fs, parent);
     uint32_t first_group = parent_group;
@@ -151,9 +156,11 @@ int ialloc(struct fs *fs, uint32_t parent, bool is_dir, uint32_t *ino)
         }
 
         /* Step 4 (superblock) and step 5: the number and a zeroed inode. */
+        saved_sb = fs->sb;
         add_sb_free_inodes(fs, -1);
         rc = sb_write(fs);
         if (rc < 0) {
+            fs->sb = saved_sb;
             return rc;
         }
 
@@ -176,6 +183,8 @@ int ialloc(struct fs *fs, uint32_t parent, bool is_dir, uint32_t *ino)
 int ifree(struct fs *fs, uint32_t ino, bool is_dir)
 {
     struct ext4_inode inode;
+    struct ext4_group_desc saved_gd;
+    struct ext4_super_block saved_sb;
     uint32_t inodes_per_group = le32(fs->sb.s_inodes_per_group);
     uint32_t g = 0;
     uint32_t bit = 0;
@@ -209,6 +218,7 @@ int ifree(struct fs *fs, uint32_t ino, bool is_dir)
     }
 
     /* The reverse of ialloc: clear the bit and increase the counts (1.2). */
+    saved_gd = fs->gd[g];
     bmp_clear(bitmap, bit);
     add_le16(&fs->gd[g].bg_free_inodes_count_lo, 1);
     if (is_dir) {
@@ -217,12 +227,15 @@ int ifree(struct fs *fs, uint32_t ino, bool is_dir)
     rc = bmp_store_inode(fs, g, bitmap);
     free(bitmap);
     if (rc < 0) {
+        fs->gd[g] = saved_gd;
         return rc;
     }
 
+    saved_sb = fs->sb;
     add_sb_free_inodes(fs, 1);
     rc = sb_write(fs);
     if (rc < 0) {
+        fs->sb = saved_sb;
         return rc;
     }
 

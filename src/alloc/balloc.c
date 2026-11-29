@@ -65,6 +65,8 @@ static void sb_sub_free_blocks(struct fs *fs, int64_t n)
 static int take_run(struct fs *fs, const struct run *r, uint8_t *bitmap)
 {
     struct ext4_group_desc *gd = &fs->gd[r->group];
+    struct ext4_group_desc saved_gd;
+    struct ext4_super_block saved_sb;
     uint32_t free_in_group = le16(gd->bg_free_blocks_count_lo);
     uint32_t i = 0;
     int rc = 0;
@@ -77,14 +79,22 @@ static int take_run(struct fs *fs, const struct run *r, uint8_t *bitmap)
         bmp_set(bitmap, r->bit + i);
     }
 
+    /* Keep the old descriptor and superblock, so a failed write leaves them as they were. */
+    saved_gd = *gd;
+    saved_sb = fs->sb;
     set_le16(&gd->bg_free_blocks_count_lo, (uint16_t)(free_in_group - r->len));
     rc = bmp_store_block(fs, r->group, bitmap);
     if (rc < 0) {
+        *gd = saved_gd;
         return rc;
     }
 
     sb_sub_free_blocks(fs, (int64_t)r->len);
-    return sb_write(fs);
+    rc = sb_write(fs);
+    if (rc < 0) {
+        fs->sb = saved_sb;
+    }
+    return rc;
 }
 
 int balloc(struct fs *fs, uint64_t goal, uint32_t want, uint64_t *start, uint32_t *got)
@@ -171,6 +181,8 @@ static int free_in_group(struct fs *fs, uint32_t g, uint32_t bit, uint32_t len,
                          uint8_t *bitmap)
 {
     struct ext4_group_desc *gd = &fs->gd[g];
+    struct ext4_group_desc saved_gd;
+    struct ext4_super_block saved_sb;
     uint32_t free_in_group = le16(gd->bg_free_blocks_count_lo);
     uint32_t i = 0;
     int rc = 0;
@@ -189,14 +201,21 @@ static int free_in_group(struct fs *fs, uint32_t g, uint32_t bit, uint32_t len,
         bmp_clear(bitmap, bit + i);
     }
 
+    saved_gd = *gd;
+    saved_sb = fs->sb;
     set_le16(&gd->bg_free_blocks_count_lo, (uint16_t)(free_in_group + len));
     rc = bmp_store_block(fs, g, bitmap);
     if (rc < 0) {
+        *gd = saved_gd;
         return rc;
     }
 
     sb_sub_free_blocks(fs, -(int64_t)len);
-    return sb_write(fs);
+    rc = sb_write(fs);
+    if (rc < 0) {
+        fs->sb = saved_sb;
+    }
+    return rc;
 }
 
 int bfree(struct fs *fs, uint64_t start, uint32_t len)
