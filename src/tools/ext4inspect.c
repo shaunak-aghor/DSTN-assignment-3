@@ -168,10 +168,12 @@ static int cmd_inode(struct fs *fs, uint32_t ino)
 
 /*
  * Print one node of an extent tree: its header, then its index or leaf entries.
- * capacity is the number of entries that fit in the node's buffer (4 or 340).
+ * capacity is the number of entries that fit in the node's buffer (4 or 340);
+ * max_depth is 1 for the root and 0 for a block below it (our trees, 1.3).
  * Returns 0, or -1 if the header is not a valid extent header for that buffer.
  */
-static int print_extent_node(const uint8_t *node, uint32_t capacity, const char *where)
+static int print_extent_node(const uint8_t *node, uint32_t capacity, uint16_t max_depth,
+                             const char *where)
 {
     const struct ext4_extent_header *eh = (const struct ext4_extent_header *)node;
     uint16_t entries = le16(eh->eh_entries);
@@ -182,7 +184,7 @@ static int print_extent_node(const uint8_t *node, uint32_t capacity, const char 
            entries, le16(eh->eh_max), depth);
     /* Same rules as the tree walker: entries <= eh_max <= what fits in the buffer. */
     if (le16(eh->eh_magic) != EXT4_EXTENT_MAGIC || le16(eh->eh_max) > capacity ||
-        entries > le16(eh->eh_max)) {
+        entries > le16(eh->eh_max) || depth > max_depth) {
         fprintf(stderr, "%s: corrupt extent header\n", where);
         return -1;
     }
@@ -234,7 +236,7 @@ static int cmd_extents(struct fs *fs, uint32_t ino)
     }
 
     root = (const uint8_t *)inode.i_block;
-    if (print_extent_node(root, 4u, "root (in inode)") < 0) {
+    if (print_extent_node(root, 4u, 1u, "root (in inode)") < 0) {
         return -1;
     }
 
@@ -259,7 +261,7 @@ static int cmd_extents(struct fs *fs, uint32_t ino)
             return -1;
         }
         snprintf(where, sizeof(where), "block %u", leaf);
-        if (print_extent_node(block, 340u, where) < 0) {
+        if (print_extent_node(block, 340u, 0u, where) < 0) {
             return -1;
         }
     }
