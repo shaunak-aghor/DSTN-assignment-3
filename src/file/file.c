@@ -45,11 +45,19 @@ ssize_t file_read(struct fs *fs, uint32_t ino, void *buf, size_t size, uint64_t 
 
     while (done < to_read) {
         uint64_t cur_off = off + (uint64_t)done;
-        uint32_t lblk = (uint32_t)(cur_off / (uint64_t)fs->block_size);
+        uint64_t lblk64 = cur_off / (uint64_t)fs->block_size;
+        uint32_t lblk = 0;
         size_t blk_off = (size_t)(cur_off % (uint64_t)fs->block_size);
         size_t chunk = (size_t)fs->block_size - blk_off;
         uint64_t pblk = 0;
         uint32_t ext_len = 0;
+
+        if (lblk64 > UINT32_MAX) {
+            LOG_ERR("file_read: logical block overflow for ino=%u", ino);
+            free(blk_buf);
+            return -EIO;
+        }
+        lblk = (uint32_t)lblk64;
 
         if (chunk > to_read - done) {
             chunk = to_read - done;
