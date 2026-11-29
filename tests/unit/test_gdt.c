@@ -35,6 +35,8 @@ static void test_gdt_base_image(void)
     uint16_t expected_free_i[4] = {8181u, 8192u, 8192u, 8192u};
     uint32_t g = 0;
 
+    /* make test creates the images first; a missing image is a failure. */
+    CHECK(access("tests/images/base.img", F_OK) == 0);
     if (access("tests/images/base.img", F_OK) != 0) {
         return;
     }

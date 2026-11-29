@@ -126,6 +126,9 @@ uint32_t offset_in_block = byte_offset % block_size;
   base image, run the operation, unmount, then `e2fsck -fn` must exit with 0 **and** `debugfs`
   must show the expected result.
 - Never modify `tests/images/base.img`; tests work on a copy.
+- A test that needs an image or another fixture **fails** when it is missing. Never `return`
+  early without a failed `CHECK`: a skipped test counts as passed. `make test` creates the
+  images before it runs the unit tests.
 - Never run `debugfs -w`, `e2fsck` or the backup tool on an image while it is mounted.
 
 ## 9. Git
