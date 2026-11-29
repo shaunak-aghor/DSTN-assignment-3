@@ -1,0 +1,177 @@
+#include "super.h"
+#include "byteorder.h"
+#include "check.h"
+#include "csum.h"
+#include "fs.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static void build_valid_sb(struct ext4_super_block *sb)
+{
+    memset(sb, 0, sizeof(*sb));
+    set_le16(&sb->s_magic, EXT4_SUPER_MAGIC);
+    set_le32(&sb->s_log_block_size, 2u);
+    set_le32(&sb->s_blocks_per_group, 8192u);
+    set_le32(&sb->s_inodes_per_group, 8192u);
+    set_le32(&sb->s_blocks_count_lo, 32768u);
+    set_le16(&sb->s_inode_size, 256u);
+    set_le32(&sb->s_feature_incompat, EXT4_SUPPORTED_INCOMPAT);
+    set_le32(&sb->s_feature_ro_compat, EXT4_SUPPORTED_RO_COMPAT);
+    sb->s_uuid[0] = 0xABu;
+    sb->s_checksum_type = EXT4_CRC32C_CHKSUM;
+    csum_sb_set(sb);
+}
+
+static void write_temp_sb_image(const struct ext4_super_block *sb, char *path_out)
+{
+    int fd = -1;
+    uint8_t zeros[2048];
+
+    strcpy(path_out, "/tmp/test_super_XXXXXX");
+    fd = mkstemp(path_out);
+    CHECK(fd >= 0);
+
+    memset(zeros, 0, sizeof(zeros));
+    CHECK_EQ(write(fd, zeros, sizeof(zeros)), (ssize_t)sizeof(zeros));
+    CHECK_EQ(lseek(fd, 1024, SEEK_SET), (off_t)1024);
+    CHECK_EQ(write(fd, sb, sizeof(*sb)), (ssize_t)sizeof(*sb));
+    close(fd);
+}
+
+static void test_sb_validation_cases(void)
+{
+    struct ext4_super_block sb;
+    struct fs fs;
+    char path[64];
+
+    /* Valid superblock loads cleanly. */
+    build_valid_sb(&sb);
+    write_temp_sb_image(&sb, path);
+    memset(&fs, 0, sizeof(fs));
+    CHECK_EQ(bdev_open(&fs.dev, path, false), 0);
+    CHECK_EQ(sb_load(&fs), 0);
+    CHECK_EQ(fs.block_size, 4096u);
+    CHECK_EQ(fs.inode_size, 256u);
+    CHECK_EQ(fs.n_groups, 4u);
+    CHECK(!fs.readonly);
+    bdev_close(&fs.dev);
+    unlink(path);
+
+    /* Bad magic is refused. */
+    build_valid_sb(&sb);
+    set_le16(&sb.s_magic, 0x1234u);
+    csum_sb_set(&sb);
+    write_temp_sb_image(&sb, path);
+    memset(&fs, 0, sizeof(fs));
+    CHECK_EQ(bdev_open(&fs.dev, path, false), 0);
+    CHECK_EQ(sb_load(&fs), -EINVAL);
+    bdev_close(&fs.dev);
+    unlink(path);
+
+    /* Unknown incompat bit is refused. */
+    build_valid_sb(&sb);
+    set_le32(&sb.s_feature_incompat, EXT4_FEATURE_INCOMPAT_64BIT);
+    csum_sb_set(&sb);
+    write_temp_sb_image(&sb, path);
+    memset(&fs, 0, sizeof(fs));
+    CHECK_EQ(bdev_open(&fs.dev, path, false), 0);
+    CHECK_EQ(sb_load(&fs), -ENOTSUP);
+    bdev_close(&fs.dev);
+    unlink(path);
+
+    /* Unknown ro_compat bit forces read-only. */
+    build_valid_sb(&sb);
+    set_le32(&sb.s_feature_ro_compat,
+             EXT4_SUPPORTED_RO_COMPAT | EXT4_FEATURE_RO_COMPAT_PROJECT);
+    csum_sb_set(&sb);
+    write_temp_sb_image(&sb, path);
+    memset(&fs, 0, sizeof(fs));
+    CHECK_EQ(bdev_open(&fs.dev, path, false), 0);
+    CHECK_EQ(sb_load(&fs), 0);
+    CHECK(fs.readonly);
+    bdev_close(&fs.dev);
+    unlink(path);
+
+    /* A checksum type other than CRC32C is refused. */
+    build_valid_sb(&sb);
+    sb.s_checksum_type = 0u;
+    csum_sb_set(&sb);
+    write_temp_sb_image(&sb, path);
+    memset(&fs, 0, sizeof(fs));
+    CHECK_EQ(bdev_open(&fs.dev, path, false), 0);
+    CHECK_EQ(sb_load(&fs), -ENOTSUP);
+    bdev_close(&fs.dev);
+    unlink(path);
+
+    /* A group count that does not fit in 32 bits is refused. */
+    build_valid_sb(&sb);
+    set_le32(&sb.s_blocks_count_lo, 0u);
+    set_le32(&sb.s_blocks_count_hi, 0x2000u);
+    csum_sb_set(&sb);
+    write_temp_sb_image(&sb, path);
+    memset(&fs, 0, sizeof(fs));
+    CHECK_EQ(bdev_open(&fs.dev, path, false), 0);
+    CHECK_EQ(sb_load(&fs), -EINVAL);
+    bdev_close(&fs.dev);
+    unlink(path);
+
+    /* Bad checksum is refused with -EIO. */
+    build_valid_sb(&sb);
+    sb.s_uuid[1] ^= 0xFFu;
+    write_temp_sb_image(&sb, path);
+    memset(&fs, 0, sizeof(fs));
+    CHECK_EQ(bdev_open(&fs.dev, path, false), 0);
+    CHECK_EQ(sb_load(&fs), -EIO);
+    bdev_close(&fs.dev);
+    unlink(path);
+}
+
+static void test_sb_block_counts(void)
+{
+    struct ext4_super_block sb;
+    uint64_t big = 0x0000000123456789ull;
+
+    memset(&sb, 0, sizeof(sb));
+    set_le32(&sb.s_free_blocks_count_lo, 0x89ABCDEFu);
+    set_le32(&sb.s_free_blocks_count_hi, 0x1u);
+    set_le32(&sb.s_r_blocks_count_lo, 0x100u);
+    set_le32(&sb.s_r_blocks_count_hi, 0x2u);
+    CHECK(sb_free_blocks_count(&sb) == 0x189ABCDEFull);
+    CHECK(sb_r_blocks_count(&sb) == 0x200000100ull);
+
+    sb_set_free_blocks_count(&sb, big);
+    CHECK(sb_free_blocks_count(&sb) == big);
+    CHECK_EQ_U32(le32(sb.s_free_blocks_count_lo), 0x23456789u);
+    CHECK_EQ_U32(le32(sb.s_free_blocks_count_hi), 0x1u);
+}
+
+static void test_sb_base_image(void)
+{
+    struct fs fs;
+
+    if (access("tests/images/base.img", F_OK) != 0) {
+        return;
+    }
+
+    memset(&fs, 0, sizeof(fs));
+    CHECK_EQ(bdev_open(&fs.dev, "tests/images/base.img", false), 0);
+    CHECK_EQ(sb_load(&fs), 0);
+    CHECK_EQ(fs.block_size, 4096u);
+    CHECK_EQ(fs.inode_size, 256u);
+    CHECK_EQ(fs.n_groups, 4u);
+    CHECK_EQ(sb_blocks_count(&fs.sb), (uint64_t)32768u);
+    CHECK(!fs.readonly);
+    CHECK(fs.has_csum);
+    bdev_close(&fs.dev);
+}
+
+int main(void)
+{
+    RUN_TEST(test_sb_validation_cases);
+    RUN_TEST(test_sb_block_counts);
+    RUN_TEST(test_sb_base_image);
+    TEST_SUMMARY();
+}
