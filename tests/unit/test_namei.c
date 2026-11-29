@@ -143,6 +143,22 @@ static void test_namei_against_debugfs(void)
     CHECK_EQ(namei(&fs, "/abs/notes", EXT4_ROOT_INO, false, &ino), 0);
     CHECK_EQ_U32(ino, notes);
 
+    /* A trailing '/' requires a directory and follows a link in the last component. */
+    CHECK_EQ(namei(&fs, "/docs/notes/a.txt/", EXT4_ROOT_INO, true, &ino), -ENOTDIR);
+    CHECK_EQ(namei(&fs, "/lnk/", EXT4_ROOT_INO, false, &ino), 0);
+    CHECK_EQ_U32(ino, docs);
+    CHECK_EQ(namei(&fs, "/fast/", EXT4_ROOT_INO, false, &ino), -ENOTDIR);
+
+    /* "." needs a directory too; "/docs/." is the directory itself. */
+    CHECK_EQ(namei(&fs, "/docs/notes/a.txt/.", EXT4_ROOT_INO, true, &ino), -ENOTDIR);
+    CHECK_EQ(namei(&fs, "/docs/.", EXT4_ROOT_INO, true, &ino), 0);
+    CHECK_EQ_U32(ino, docs);
+    CHECK_EQ(namei(&fs, ".", docs, true, &ino), 0);
+    CHECK_EQ_U32(ino, docs);
+
+    /* An empty path names nothing. */
+    CHECK_EQ(namei(&fs, "", docs, true, &ino), -ENOENT);
+
     /* Errors. */
     CHECK_EQ(namei(&fs, "/missing", EXT4_ROOT_INO, true, &ino), -ENOENT);
     CHECK_EQ(namei(&fs, "/docs/notes/a.txt/x", EXT4_ROOT_INO, true, &ino), -ENOTDIR);
@@ -177,6 +193,7 @@ static void test_namei_against_debugfs(void)
     CHECK(strcmp(name, "sub") == 0);
     CHECK_EQ(namei_parent(&fs, "/", &ino, name), -EINVAL);
     CHECK_EQ(namei_parent(&fs, "/missing/x", &ino, name), -ENOENT);
+    CHECK_EQ(namei_parent(&fs, "/docs/notes/a.txt/new", &ino, name), -ENOTDIR);
 
     gdt_free(&fs);
     bdev_close(&fs.dev);

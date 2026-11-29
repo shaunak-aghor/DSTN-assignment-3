@@ -49,23 +49,45 @@ static bool at_end(const char *path, size_t pos)
 }
 
 /*
- * Build "target/rest" into a new buffer. rest may be empty.
+ * Return true if path ends with '/' after at least one component, for example
+ * "docs/" or "/lnk//". Such a path must name a directory (path_resolution(7)).
+ */
+static bool has_trailing_slash(const char *path)
+{
+    size_t len = strlen(path);
+    size_t i = 0;
+    bool has_component = false;
+
+    for (i = 0; i < len; i++) {
+        if (path[i] != '/') {
+            has_component = true;
+        }
+    }
+    if (len == 0u || !has_component) {
+        return false;
+    }
+    return path[len - 1u] == '/';
+}
+
+/*
+ * Build target followed by rest into a new buffer. rest is empty or starts with '/',
+ * so no separator is added: "/fast" with target "a.txt" gives "a.txt", and "/lnk/x"
+ * with target "docs" gives "docs/x".
  * Returns the buffer (to be freed by the caller) or NULL if out of memory.
  */
 static char *join_target_and_rest(const char *target, const char *rest)
 {
     size_t target_len = strlen(target);
     size_t rest_len = strlen(rest);
-    char *joined = malloc(target_len + 1u + rest_len + 1u);
+    char *joined = malloc(target_len + rest_len + 1u);
 
     if (joined == NULL) {
         return NULL;
     }
 
     memcpy(joined, target, target_len);
-    joined[target_len] = '/';
-    memcpy(joined + target_len + 1u, rest, rest_len);
-    joined[target_len + 1u + rest_len] = '\0';
+    memcpy(joined + target_len, rest, rest_len);
+    joined[target_len + rest_len] = '\0';
     return joined;
 }
 
@@ -85,6 +107,8 @@ static int namei_depth(struct fs *fs, const char *path, uint32_t start, bool fol
     uint32_t next = 0;
     size_t pos = 0;
     bool last = false;
+    bool follow = false;
+    bool must_be_dir = has_trailing_slash(path);
     char *joined = NULL;
     int len = 0;
     int rc = 0;
@@ -109,17 +133,18 @@ static int namei_depth(struct fs *fs, const char *path, uint32_t start, bool fol
             break;
         }
 
-        /* "." stays in the same directory; ".." is a normal entry on disk. */
-        if (strcmp(name, ".") == 0) {
-            continue;
-        }
-
+        /* Every component is looked up in cur, so cur must be a directory. */
         rc = inode_read(fs, cur, &dir);
         if (rc < 0) {
             return rc;
         }
         if (!inode_is_dir(&dir)) {
             return -ENOTDIR;
+        }
+
+        /* "." stays in the same directory; ".." is a normal entry on disk. */
+        if (strcmp(name, ".") == 0) {
+            continue;
         }
 
         rc = dir_lookup(fs, cur, name, &next);
@@ -132,8 +157,11 @@ static int namei_depth(struct fs *fs, const char *path, uint32_t start, bool fol
             return rc;
         }
 
+        /* A link in the middle is always followed; the last one if asked, or if a
+         * trailing '/' requires a directory. */
         last = at_end(path, pos);
-        if (inode_is_symlink(&node) && (!last || follow_last)) {
+        follow = !last || follow_last || must_be_dir;
+        if (inode_is_symlink(&node) && follow) {
             rc = do_readlink(fs, next, target, sizeof(target));
             if (rc < 0) {
                 return rc;
@@ -152,6 +180,17 @@ static int namei_depth(struct fs *fs, const char *path, uint32_t start, bool fol
         cur = next;
     }
 
+    /* "a.txt/" names a directory only if a.txt is one. */
+    if (must_be_dir) {
+        rc = inode_read(fs, cur, &node);
+        if (rc < 0) {
+            return rc;
+        }
+        if (!inode_is_dir(&node)) {
+            return -ENOTDIR;
+        }
+    }
+
     *out_ino = cur;
     return 0;
 }
@@ -159,6 +198,10 @@ static int namei_depth(struct fs *fs, const char *path, uint32_t start, bool fol
 int namei(struct fs *fs, const char *path, uint32_t start, bool follow_last,
           uint32_t *out_ino)
 {
+    /* An empty pathname does not name anything (path_resolution(7)). */
+    if (path[0] == '\0') {
+        return -ENOENT;
+    }
     return namei_depth(fs, path, start, follow_last, 0u, out_ino);
 }
 
