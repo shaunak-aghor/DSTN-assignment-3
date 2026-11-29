@@ -45,7 +45,10 @@ void ext_init_root(struct ext4_inode *inode);
  * i_blocks grows by the len data blocks and by any new tree block. inode is changed
  * in memory only (i_block, i_blocks); the caller writes it afterwards.
  *
- * Returns 0, -EEXIST if the range overlaps an existing extent, -ENOSPC, or -EIO.
+ * len must be 1..32768 and lblk + len at most 2^32.
+ * Returns 0, or a negative errno: -EINVAL (bad length or range), -EEXIST (the range
+ * overlaps an existing extent), -ENOSPC (no free block, or depth 2 would be needed),
+ * -ENOMEM, -EIO (corrupt tree or I/O error).
  */
 int ext_insert(struct fs *fs, uint32_t ino, struct ext4_inode *inode, uint32_t lblk,
                uint32_t len, uint64_t pblk);

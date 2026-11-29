@@ -23,11 +23,12 @@
 #define NODE_HEADER_SIZE 12u
 #define NODE_ENTRY_SIZE 12u
 
-/* One extent in host byte order. */
+/* One extent in host byte order; len is the real length (unwritten flag apart). */
 struct ext_rec {
     uint32_t lblk;
     uint32_t len;
     uint64_t pblk;
+    bool unwritten;
 };
 
 /* ---------------------------------------------------------------- node fields */
@@ -75,6 +76,13 @@ static struct ext_rec ext_get(uint8_t *node, uint32_t i)
     r.lblk = le32_at(e);
     r.len = le16_at(e + 4);
     r.pblk = (start_hi << 32) | start_lo;
+    r.unwritten = false;
+
+    /* ee_len above 32768 marks an unwritten extent of ee_len - 32768 blocks (1.3). */
+    if (r.len > EXT_MAX_LEN) {
+        r.len = r.len - EXT_MAX_LEN;
+        r.unwritten = true;
+    }
     return r;
 }
 
@@ -82,8 +90,13 @@ static void ext_put(uint8_t *node, uint32_t i, struct ext_rec r)
 {
     uint8_t *e = node_entry(node, i);
 
+    uint32_t stored_len = r.len;
+
+    if (r.unwritten) {
+        stored_len = r.len + EXT_MAX_LEN;
+    }
     set_le32(e, r.lblk);
-    set_le16(e + 4, (uint16_t)r.len);
+    set_le16(e + 4, (uint16_t)stored_len);
     set_le16(e + 6, (uint16_t)((r.pblk >> 32) & 0xFFFFu));
     set_le32(e + 8, (uint32_t)(r.pblk & 0xFFFFFFFFu));
 }
@@ -173,6 +186,35 @@ static int write_tree_block(struct fs *fs, uint32_t seed, uint64_t blk, uint8_t 
     return bdev_write(&fs->dev, blk, buf);
 }
 
+/* Free one tree block after a failed step; a failure here is only logged. */
+static void release_block(struct fs *fs, uint64_t blk)
+{
+    int rc = bfree(fs, blk, 1u);
+
+    if (rc < 0) {
+        LOG_ERR("extent: could not free block %llu after an error: %d",
+                (unsigned long long)blk, rc);
+    }
+}
+
+/*
+ * The root in i_block must be a valid depth 0 or 1 node: magic, eh_max at most 4,
+ * eh_entries at most eh_max, and an index root with at least one child.
+ */
+static int check_root(uint32_t ino, uint8_t *root)
+{
+    uint16_t max = node_max(root);
+    uint16_t entries = node_entries(root);
+    uint16_t depth = node_depth(root);
+
+    if (le16_at(root) != EXT4_EXTENT_MAGIC || depth > 1u || max > EXT_ROOT_MAX ||
+        entries > max || (depth == 1u && entries == 0u)) {
+        LOG_ERR("extent: inode %u has no valid depth 0/1 tree", ino);
+        return -EIO;
+    }
+    return 0;
+}
+
 /* ---------------------------------------------------------------- insert */
 
 /*
@@ -184,12 +226,17 @@ static int leaf_insert(uint8_t *node, uint32_t max, struct ext_rec r)
 {
     uint32_t count = node_entries(node);
     uint32_t pos = 0;
+    uint64_t new_end = (uint64_t)r.lblk + r.len;
 
     /* pos = number of extents that start before r. */
     while (pos < count && ext_get(node, pos).lblk < r.lblk) {
         pos++;
     }
 
+    /* Overlaps with the next and the previous extent are checked before any merge. */
+    if (pos < count && new_end > ext_get(node, pos).lblk) {
+        return -EEXIST;
+    }
     if (pos > 0u) {
         struct ext_rec prev = ext_get(node, pos - 1u);
         uint64_t prev_end = (uint64_t)prev.lblk + prev.len;
@@ -198,18 +245,11 @@ static int leaf_insert(uint8_t *node, uint32_t max, struct ext_rec r)
             return -EEXIST;
         }
         /* Case 1: the new extent continues the previous one logically and physically. */
-        if (prev_end == r.lblk && prev.pblk + prev.len == r.pblk &&
+        if (!prev.unwritten && prev_end == r.lblk && prev.pblk + prev.len == r.pblk &&
             prev.len + r.len <= EXT_MAX_LEN) {
             prev.len = prev.len + r.len;
             ext_put(node, pos - 1u, prev);
             return 0;
-        }
-    }
-    if (pos < count) {
-        struct ext_rec next = ext_get(node, pos);
-
-        if ((uint64_t)r.lblk + r.len > next.lblk) {
-            return -EEXIST;
         }
     }
 
@@ -246,7 +286,7 @@ static int grow_depth(struct fs *fs, uint32_t seed, struct ext4_inode *inode, ui
 
     leaf = calloc(1, fs->block_size);
     if (leaf == NULL) {
-        bfree(fs, n, 1u);
+        release_block(fs, n);
         return -ENOMEM;
     }
 
@@ -259,7 +299,7 @@ static int grow_depth(struct fs *fs, uint32_t seed, struct ext4_inode *inode, ui
     rc = write_tree_block(fs, seed, n, leaf);
     free(leaf);
     if (rc < 0) {
-        bfree(fs, n, 1u);
+        release_block(fs, n);
         return rc;
     }
 
@@ -324,7 +364,7 @@ static int split_leaf(struct fs *fs, uint32_t seed, struct ext4_inode *inode, ui
     }
     upper = calloc(1, fs->block_size);
     if (upper == NULL) {
-        bfree(fs, n, 1u);
+        release_block(fs, n);
         return -ENOMEM;
     }
 
@@ -337,12 +377,16 @@ static int split_leaf(struct fs *fs, uint32_t seed, struct ext4_inode *inode, ui
     if (rc == 0) {
         rc = write_tree_block(fs, seed, leaf_blk, leaf);
     }
-    if (rc == 0) {
-        root_insert_index(root, ext_get(upper, 0).lblk, n);
-        inode_add_blocks(fs, inode, 1);
+    if (rc < 0) {
+        /* No index points to the new block yet: give it back. */
+        release_block(fs, n);
+        free(upper);
+        return rc;
     }
+    root_insert_index(root, ext_get(upper, 0).lblk, n);
+    inode_add_blocks(fs, inode, 1);
     free(upper);
-    return rc;
+    return 0;
 }
 
 /* Insert r into the depth-1 tree of inode. */
@@ -362,9 +406,17 @@ static int insert_depth1(struct fs *fs, uint32_t seed, struct ext4_inode *inode,
 
     k = choose_child(root, r.lblk);
     leaf_blk = idx_leaf(root, k);
+
+    /* The new extent must end before the next leaf's range starts. */
+    if (k + 1u < node_entries(root) &&
+        (uint64_t)r.lblk + r.len > idx_lblk(root, k + 1u)) {
+        free(leaf);
+        return -EEXIST;
+    }
     rc = read_tree_block(fs, seed, leaf_blk, leaf);
     if (rc == 0) {
-        rc = leaf_insert(leaf, EXT_BLOCK_MAX, r);
+        /* The node's own eh_max is the limit (it is at most 340, checked on read). */
+        rc = leaf_insert(leaf, node_max(leaf), r);
     }
     if (rc == -ENOSPC) {
         rc = split_leaf(fs, seed, inode, k, leaf);
@@ -404,20 +456,22 @@ int ext_insert(struct fs *fs, uint32_t ino, struct ext4_inode *inode, uint32_t l
     struct ext_rec r;
     int rc = 0;
 
-    if (len == 0u || len > EXT_MAX_LEN) {
+    /* 1..32768 blocks, and the exclusive end must fit in 32 bits. */
+    if (len == 0u || len > EXT_MAX_LEN || (uint64_t)lblk + len > 0x100000000ull) {
         return -EINVAL;
     }
-    if (le16_at(root) != EXT4_EXTENT_MAGIC || node_depth(root) > 1u) {
-        LOG_ERR("extent: inode %u has no valid depth 0/1 tree", ino);
-        return -EIO;
+    rc = check_root(ino, root);
+    if (rc < 0) {
+        return rc;
     }
 
     r.lblk = lblk;
     r.len = len;
     r.pblk = pblk;
+    r.unwritten = false;
 
     if (node_depth(root) == 0u) {
-        rc = leaf_insert(root, EXT_ROOT_MAX, r);
+        rc = leaf_insert(root, node_max(root), r);
         if (rc == -ENOSPC) {
             /* Root is full: grow to depth 1, with the new leaf near the data. */
             rc = grow_depth(fs, seed, inode, pblk);
@@ -450,7 +504,7 @@ static int leaf_remove_from(struct fs *fs, uint8_t *node, uint32_t keep)
 
     while (i > 0u) {
         struct ext_rec e = ext_get(node, i - 1u);
-        uint32_t end = e.lblk + e.len;
+        uint64_t end = (uint64_t)e.lblk + e.len;
 
         if (e.lblk >= keep) {
             /* Fully removed. */
@@ -461,7 +515,7 @@ static int leaf_remove_from(struct fs *fs, uint8_t *node, uint32_t keep)
             node_remove_entry(node, i - 1u);
         } else if (end > keep) {
             /* Partly removed: free the tail and shorten the extent. */
-            uint32_t cut = end - keep;
+            uint32_t cut = (uint32_t)(end - keep);
 
             rc = bfree(fs, e.pblk + e.len - cut, cut);
             if (rc < 0) {
@@ -488,41 +542,61 @@ static uint64_t leaf_block_count(uint8_t *node)
     return total;
 }
 
-/* Depth 1 with at most 4 extents left: move them back into the root (depth 0). */
+/*
+ * Depth 1 with at most 4 extents left in all leaves together: move them back into
+ * the root (depth 0) and free the leaf blocks (presentation 1.3, truncate).
+ */
 static int shrink_to_depth0(struct fs *fs, uint32_t seed, struct ext4_inode *inode)
 {
     uint8_t *root = (uint8_t *)inode->i_block;
+    uint8_t new_root[sizeof(inode->i_block)];
+    uint64_t leaves[EXT_ROOT_MAX];
+    uint32_t nleaves = node_entries(root);
+    uint32_t total = 0;
     uint8_t *leaf = NULL;
-    uint64_t leaf_blk = 0;
-    uint16_t count = 0;
+    uint32_t k = 0;
     int rc = 0;
 
-    if (node_entries(root) != 1u) {
-        return 0;
-    }
-    leaf_blk = idx_leaf(root, 0);
     leaf = malloc(fs->block_size);
     if (leaf == NULL) {
         return -ENOMEM;
     }
-    rc = read_tree_block(fs, seed, leaf_blk, leaf);
+
+    /* Collect the extents of every leaf, in order, while they fit in the root. */
+    node_init(new_root, (uint16_t)EXT_ROOT_MAX, 0u);
+    for (k = 0; k < nleaves && rc == 0; k++) {
+        uint32_t count = 0;
+
+        leaves[k] = idx_leaf(root, k);
+        rc = read_tree_block(fs, seed, leaves[k], leaf);
+        if (rc < 0) {
+            break;
+        }
+        count = node_entries(leaf);
+        if (total + count > EXT_ROOT_MAX) {
+            free(leaf);
+            return 0;
+        }
+        memcpy(node_entry(new_root, total), node_entry(leaf, 0),
+               (size_t)count * NODE_ENTRY_SIZE);
+        total = total + count;
+    }
+    free(leaf);
     if (rc < 0) {
-        free(leaf);
         return rc;
     }
-    count = node_entries(leaf);
-    if (count > EXT_ROOT_MAX) {
-        free(leaf);
-        return 0;
+
+    /* Free the leaves first; only then does the root stop pointing to them. */
+    for (k = 0; k < nleaves; k++) {
+        rc = bfree(fs, leaves[k], 1u);
+        if (rc < 0) {
+            return rc;
+        }
     }
-
-    node_init(root, (uint16_t)EXT_ROOT_MAX, 0u);
-    memcpy(node_entry(root, 0), node_entry(leaf, 0), (size_t)count * NODE_ENTRY_SIZE);
-    node_set_entries(root, count);
-    free(leaf);
-
-    inode_add_blocks(fs, inode, -1);
-    return bfree(fs, leaf_blk, 1u);
+    node_set_entries(new_root, (uint16_t)total);
+    memcpy(root, new_root, sizeof(new_root));
+    inode_add_blocks(fs, inode, -(int64_t)nleaves);
+    return 0;
 }
 
 /* Truncate a depth-1 tree: process the leaves last first, free empty ones. */
@@ -549,10 +623,12 @@ static int remove_depth1(struct fs *fs, uint32_t seed, struct ext4_inode *inode,
             inode_add_blocks(fs, inode, -(int64_t)(before - leaf_block_count(leaf)));
         }
         if (rc == 0 && node_entries(leaf) == 0u) {
-            /* Free every leaf block that became empty, and its index entry. */
-            node_remove_entry(root, k - 1u);
-            inode_add_blocks(fs, inode, -1);
+            /* Free every leaf block that became empty; then drop its index entry. */
             rc = bfree(fs, leaf_blk, 1u);
+            if (rc == 0) {
+                node_remove_entry(root, k - 1u);
+                inode_add_blocks(fs, inode, -1);
+            }
         } else if (rc == 0) {
             rc = write_tree_block(fs, seed, leaf_blk, leaf);
         }
@@ -578,9 +654,9 @@ int ext_remove_from(struct fs *fs, uint32_t ino, struct ext4_inode *inode, uint3
     uint64_t before = 0;
     int rc = 0;
 
-    if (le16_at(root) != EXT4_EXTENT_MAGIC || node_depth(root) > 1u) {
-        LOG_ERR("extent: inode %u has no valid depth 0/1 tree", ino);
-        return -EIO;
+    rc = check_root(ino, root);
+    if (rc < 0) {
+        return rc;
     }
 
     if (node_depth(root) == 0u) {

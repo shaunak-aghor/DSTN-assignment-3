@@ -141,6 +141,10 @@ static void test_insert_merge_sort_grow(void)
 
     CHECK_EQ(fresh_image(), 0);
     CHECK_EQ(open_fs(&fs), 0);
+    if (fs.gd == NULL) {
+        unlink(img);
+        return;
+    }
     new_file(&fs, &ino, &inode);
 
     /* Case 1: (0,3,p) then (3,2,p+3) merge into one extent of length 5. */
@@ -182,7 +186,16 @@ static void test_insert_merge_sort_grow(void)
 
     /* Truncate to 60 blocks: 200 and 300 go, 4 extents are left -> depth 0 again. */
     CHECK_EQ(open_fs(&fs), 0);
+    if (fs.gd == NULL) {
+        unlink(img);
+        return;
+    }
     CHECK_EQ(inode_read(&fs, ino, &inode), 0);
+
+    /* The grown tree as stored: a depth-1 root with one index, and 5 extents below. */
+    CHECK_EQ(root_depth(&inode), 1u);
+    CHECK_EQ(root_entries(&inode), 1u);
+    CHECK(map(&fs, ino, &inode, 300) == d);
     CHECK_EQ(ext_remove_from(&fs, ino, &inode, 60), 0);
     CHECK_EQ(root_depth(&inode), 0u);
     CHECK_EQ(root_entries(&inode), 2u);
@@ -213,6 +226,10 @@ static void test_split_and_empty(void)
 
     CHECK_EQ(fresh_image(), 0);
     CHECK_EQ(open_fs(&fs), 0);
+    if (fs.gd == NULL) {
+        unlink(img);
+        return;
+    }
     new_file(&fs, &ino, &inode);
 
     /* 341 extents with logical gaps (no merge) fill a leaf of 340 and force a split. */
@@ -230,6 +247,9 @@ static void test_split_and_empty(void)
     CHECK(map(&fs, ino, &inode, 0) == first);
     CHECK(map(&fs, ino, &inode, 680) == last);
     CHECK(map(&fs, ino, &inode, 681) == 0u);
+
+    /* The second leaf starts at logical 340: an extent [339, 341) may not cross into it. */
+    CHECK_EQ(ext_insert(&fs, ino, &inode, 339, 2, 9000), -EEXIST);
 
     set_size_blocks(&inode, 681);
     CHECK_EQ(inode_write(&fs, ino, &inode), 0);
@@ -250,9 +270,58 @@ static void test_split_and_empty(void)
     unlink(img);
 }
 
+static void test_insert_rules(void)
+{
+    struct fs fs;
+    struct ext4_inode inode;
+    uint8_t *root = NULL;
+    uint32_t ino = 0;
+
+    CHECK_EQ(fresh_image(), 0);
+    CHECK_EQ(open_fs(&fs), 0);
+    if (fs.gd == NULL) {
+        unlink(img);
+        return;
+    }
+    new_file(&fs, &ino, &inode);
+    root = (uint8_t *)inode.i_block;
+
+    /* [0,2) and [4,6) exist: [2,5) continues the first physically but overlaps [4,6). */
+    CHECK_EQ(ext_insert(&fs, ino, &inode, 0, 2, 7000), 0);
+    CHECK_EQ(ext_insert(&fs, ino, &inode, 4, 2, 7100), 0);
+    CHECK_EQ(ext_insert(&fs, ino, &inode, 2, 3, 7002), -EEXIST);
+    CHECK_EQ(ext_insert(&fs, ino, &inode, 2, 2, 7002), 0);
+    CHECK_EQ(root_entries(&inode), 2u);
+
+    /* The exclusive end must fit in 32 bits; the length is 1..32768. */
+    CHECK_EQ(ext_insert(&fs, ino, &inode, 0xFFFFFFFFu, 2, 7200), -EINVAL);
+    CHECK_EQ(ext_insert(&fs, ino, &inode, 0xFFFFFFFFu, 1, 7200), 0);
+    CHECK_EQ(ext_insert(&fs, ino, &inode, 100, 0, 7300), -EINVAL);
+    CHECK_EQ(ext_insert(&fs, ino, &inode, 100, 32769, 7300), -EINVAL);
+
+    /* An unwritten extent (ee_len = 32768 + 4) is not merged with. */
+    ext_init_root(&inode);
+    set_le16(root + 2, 1u);
+    set_le32(root + 12, 0u);
+    set_le16(root + 16, (uint16_t)(32768u + 4u));
+    set_le16(root + 18, 0u);
+    set_le32(root + 20, 8000u);
+    CHECK_EQ(ext_insert(&fs, ino, &inode, 4, 1, 8004), 0);
+    CHECK_EQ(root_entries(&inode), 2u);
+    CHECK_EQ(ext_insert(&fs, ino, &inode, 3, 1, 9000), -EEXIST);
+
+    /* A corrupt root (more entries than eh_max) is refused, not walked. */
+    set_le16(root + 2, 9u);
+    CHECK_EQ(ext_insert(&fs, ino, &inode, 50, 1, 9100), -EIO);
+
+    close_fs(&fs);
+    unlink(img);
+}
+
 int main(void)
 {
     RUN_TEST(test_insert_merge_sort_grow);
     RUN_TEST(test_split_and_empty);
+    RUN_TEST(test_insert_rules);
     TEST_SUMMARY();
 }

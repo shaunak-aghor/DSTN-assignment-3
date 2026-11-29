@@ -170,6 +170,11 @@ void inode_add_blocks(const struct fs *fs, struct ext4_inode *inode, int64_t cou
     uint64_t sectors = (hi << 32) | lo;
     int64_t per_block = (int64_t)(fs->block_size / 512u);
 
+    /* With the huge_file flag, i_blocks counts file system blocks (1 per block). */
+    if ((le32(inode->i_flags) & EXT4_HUGE_FILE_FL) != 0u) {
+        per_block = 1;
+    }
+
     sectors = (uint64_t)((int64_t)sectors + count * per_block);
     set_le32(&inode->i_blocks_lo, (uint32_t)(sectors & 0xFFFFFFFFu));
     set_le16(&inode->l_i_blocks_high, (uint16_t)((sectors >> 32) & 0xFFFFu));
