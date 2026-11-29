@@ -104,7 +104,7 @@ $(OBJDIR)/%.o: %.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 # ---------------------------------------------------------------- tests
-test: $(TESTS)
+test: images $(TESTS)
 	@if [ -z "$(TESTS)" ]; then echo "no unit tests yet"; exit 0; fi; \
 	fail=0; for t in $(TESTS); do \
 	    if $$t; then echo "PASS $$t"; else echo "FAIL $$t"; fail=1; fi; \
