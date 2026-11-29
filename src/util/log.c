@@ -31,10 +31,6 @@ void log_init(void)
 
 void log_write(int level, const char *tag, const char *module, int line, const char *fmt, ...)
 {
-    /*
-     * fprintf may change errno, even when it succeeds. Callers often log an
-     * error and then return -errno, so errno must be the same on return.
-     */
     int saved_errno = errno;
     const char *slash = NULL;
     const char *mod_name = module;
