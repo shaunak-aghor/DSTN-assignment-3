@@ -54,4 +54,26 @@ int namei_parent(struct fs *fs, const char *path, uint32_t *dir_ino, char *name)
  */
 int do_readlink(struct fs *fs, uint32_t ino, char *buf, size_t size);
 
+/* A file can have at most this many hard links (i_links_count is 16 bits; 1.4). */
+#define NAMEI_MAX_LINKS 65000u
+
+/*
+ * Make new_path a second name of existing_path (presentation 1.4, "link"):
+ * add a directory entry with the same inode number and increase i_links_count.
+ * The last component of existing_path is not followed. Directories cannot get
+ * hard links (-EPERM).
+ * Returns 0, -EEXIST, -ENOENT, -EPERM, -EMLINK, or another negative errno.
+ */
+int do_link(struct fs *fs, const char *existing_path, const char *new_path);
+
+/*
+ * Create the symbolic link link_path with the given target (presentation 1.4,
+ * "symlink"): a target shorter than 60 bytes is stored in i_block (fast link),
+ * a longer one in one data block mapped by an extent (slow link).
+ * uid, gid: owner of the new link.
+ * Returns 0, -EEXIST, -ENAMETOOLONG (target of a block or more), -ENOSPC, ...
+ */
+int do_symlink(struct fs *fs, const char *target, const char *link_path, uint32_t uid,
+               uint32_t gid);
+
 #endif

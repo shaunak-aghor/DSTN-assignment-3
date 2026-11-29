@@ -106,4 +106,15 @@ ssize_t fs_write(struct fs *fs, uint32_t ino, const char *buf, size_t size, off_
  */
 int fs_truncate(struct fs *fs, uint32_t ino, off_t size);
 
+/*
+ * Hard link: new_path becomes another name of existing_path (presentation 1.4).
+ */
+int fs_link(struct fs *fs, const char *existing_path, const char *new_path);
+
+/*
+ * Symbolic link link_path -> target, owned by the caller (presentation 1.4).
+ */
+int fs_symlink(struct fs *fs, const char *target, const char *link_path,
+               const struct fs_caller *who);
+
 #endif

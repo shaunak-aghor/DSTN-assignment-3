@@ -256,6 +256,27 @@ static int ext4_truncate(const char *path, off_t size, struct fuse_file_info *fi
     return rc;
 }
 
+static int ext4_link(const char *from, const char *to)
+{
+    int rc = 0;
+
+    LOG_DEBUG("link from=%s to=%s", from, to);
+    rc = fs_link(current_fs(), from, to);
+    LOG_DEBUG("link from=%s to=%s -> %d", from, to, rc);
+    return rc;
+}
+
+static int ext4_symlink(const char *target, const char *link_path)
+{
+    struct fs_caller who = current_caller();
+    int rc = 0;
+
+    LOG_DEBUG("symlink target=%s path=%s", target, link_path);
+    rc = fs_symlink(current_fs(), target, link_path, &who);
+    LOG_DEBUG("symlink path=%s -> %d", link_path, rc);
+    return rc;
+}
+
 static const struct fuse_operations ops = {
     .init = ext4_init,
     .destroy = ext4_destroy,
@@ -271,6 +292,8 @@ static const struct fuse_operations ops = {
     .rmdir = ext4_rmdir,
     .write = ext4_write,
     .truncate = ext4_truncate,
+    .link = ext4_link,
+    .symlink = ext4_symlink,
 };
 
 const struct fuse_operations *ext4_fuse_ops(void)
