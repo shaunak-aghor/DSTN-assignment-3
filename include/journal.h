@@ -48,6 +48,11 @@ struct journal {
 
     /* Testing: checkpoint after every commit (presentation 2.4, "eager mode"). */
     bool eager_checkpoint;
+
+    /* Testing: crash (exit without cleanup) at a named point (EXT4FUSE_CRASH_AT). */
+    char crash_at[32];
+    uint32_t crash_count;        /* crash the n-th time the point is reached */
+    uint32_t crash_hits;
 };
 
 /*
@@ -116,6 +121,14 @@ bool jnl_has_committed_quarantine(const struct fs *fs);
 
 /* True if the CRC32C in the journal superblock matches (CSUM_V3, 2.3). */
 bool jnl_jsb_checksum_ok(const journal_superblock_t *jsb);
+
+/*
+ * Crash test hook (issue #40): if EXT4FUSE_CRASH_AT names this point, the process
+ * exits immediately (no flush, no unmount) the EXT4FUSE_CRASH_COUNT-th time
+ * (default 1) the point is reached. Points: data, descriptor, commit,
+ * checkpoint_home, checkpoint_jsb, after_checkpoint.
+ */
+void jnl_crash_point(struct fs *fs, const char *point);
 
 /* Number of journal blocks a transaction of n metadata blocks needs. */
 uint32_t jnl_blocks_needed(const struct fs *fs, uint32_t n);

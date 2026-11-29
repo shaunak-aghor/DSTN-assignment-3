@@ -251,6 +251,10 @@ other layers in M3.
   close. The orphan list is implemented and used by `fs_unlink`/`fs_release` (tested in
   `tests/unit/test_orphan.c`), and orphans on disk (left by Linux, or a truncate) are finished at mount.
   Using it through FUSE would need the low-level API.
+- **Commit order (2.3, "Commit in pseudocode").** When the log is empty, the journal superblock
+  (`s_start`, `s_sequence`) is written *before* the commit block, as JBD2 does. The slide writes it
+  after the commit; a crash between the two then loses a complete transaction (`s_start = 0`).
+  Found by `tests/crash/t_crash_points.sh`, case C.
 - **Orphan code location.** `orphan.c` is in `src/fs/`, not `src/jbd/`, because it calls the file layer.
 
 ## 7. Open points

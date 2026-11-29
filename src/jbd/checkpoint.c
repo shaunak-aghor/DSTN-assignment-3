@@ -50,10 +50,16 @@ int jnl_checkpoint(struct fs *fs)
     /* 1. Every committed block to its home location, then flush. */
     for (i = 0; i < j->checkpoint.count && rc == 0; i++) {
         rc = bdev_write(&fs->dev, j->checkpoint.items[i].blk, j->checkpoint.items[i].data);
+        if (i == 0u) {
+            /* Crash case D: some home blocks are new, some old; the log is intact. */
+            bdev_flush(&fs->dev);
+            jnl_crash_point(fs, "checkpoint_home");
+        }
     }
     if (rc == 0) {
         rc = bdev_flush(&fs->dev);
     }
+    jnl_crash_point(fs, "checkpoint_jsb");
     if (rc < 0) {
         LOG_ERR("journal: checkpoint home writes failed: %d", rc);
         return rc;
@@ -89,6 +95,7 @@ int jnl_checkpoint(struct fs *fs)
     bc_list_clear(&j->checkpoint);
     keep_open_tx_quarantine(j);
     j->head = j->first;
+    jnl_crash_point(fs, "after_checkpoint");
     return 0;
 }
 

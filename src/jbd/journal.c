@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #define JSB_SIZE 1024u
 #define TAG_SIZE 16u
@@ -101,6 +102,38 @@ static int jsb_validate(const struct fs *fs, const journal_superblock_t *jsb, ui
     return 0;
 }
 
+/* Read EXT4FUSE_CRASH_AT and EXT4FUSE_CRASH_COUNT (crash tests, issue #40). */
+static void read_crash_settings(struct journal *j)
+{
+    const char *point = getenv("EXT4FUSE_CRASH_AT");
+    const char *count = getenv("EXT4FUSE_CRASH_COUNT");
+
+    j->crash_at[0] = '\0';
+    j->crash_count = 1;
+    j->crash_hits = 0;
+    if (point != NULL) {
+        strncpy(j->crash_at, point, sizeof(j->crash_at) - 1u);
+        j->crash_at[sizeof(j->crash_at) - 1u] = '\0';
+    }
+    if (count != NULL && atoi(count) > 0) {
+        j->crash_count = (uint32_t)atoi(count);
+    }
+}
+
+void jnl_crash_point(struct fs *fs, const char *point)
+{
+    struct journal *j = &fs->jnl;
+
+    if (j->crash_at[0] == '\0' || strcmp(j->crash_at, point) != 0) {
+        return;
+    }
+    j->crash_hits++;
+    if (j->crash_hits == j->crash_count) {
+        LOG_ERR("crash test: exiting at '%s' (hit %u)", point, j->crash_hits);
+        _exit(1);
+    }
+}
+
 int jnl_load(struct fs *fs, uint64_t *map, uint32_t count)
 {
     struct journal *j = &fs->jnl;
@@ -133,6 +166,7 @@ int jnl_load(struct fs *fs, uint64_t *map, uint32_t count)
     j->eager_checkpoint = eager != NULL && eager[0] == '1';
     j->failed = false;
     j->tx_quarantine_start = 0;
+    read_crash_settings(j);
     j->loaded = true;
 
     /* Our log uses the CSUM_V3 format (presentation 2.3, "Descriptor block and tags"). */
@@ -388,7 +422,6 @@ int jnl_commit(struct fs *fs)
     uint32_t count = j->tx.count;
     uint32_t needed = 0;
     uint32_t tid = j->next_tid;
-    uint32_t start = 0;
     uint32_t pos = 0;
     uint32_t done = 0;
     int rc = 0;
@@ -423,9 +456,24 @@ int jnl_commit(struct fs *fs)
         jnl_abort(fs);
         return rc;
     }
+    jnl_crash_point(fs, "data");
+
+    /*
+     * The log was empty: it starts at this transaction. This is written BEFORE the
+     * commit block, as JBD2 does. The presentation's pseudocode writes it after the
+     * commit; a crash between the two would leave a complete transaction with
+     * s_start = 0, and recovery would ignore it (found by t_crash_points.sh, case C).
+     * A crash after this write and before the commit is harmless: recovery finds a
+     * descriptor without a commit block and replays nothing. If this write fails,
+     * the journal is marked failed below, so no later commit trusts s_start.
+     */
+    if (be32(j->jsb.s_start) == 0u) {
+        set_be32(&j->jsb.s_start, j->head);
+        set_be32(&j->jsb.s_sequence, tid);
+        rc = jsb_write(fs);
+    }
 
     /* Descriptor + copies, as many descriptors as needed. */
-    start = j->head;
     pos = j->head;
     while (rc == 0 && done < count) {
         uint32_t n = count - done;
@@ -442,12 +490,14 @@ int jnl_commit(struct fs *fs)
     if (rc == 0) {
         rc = bdev_flush(&fs->dev);
     }
+    jnl_crash_point(fs, "descriptor");
     if (rc == 0) {
         rc = write_commit_block(fs, tid, pos);
     }
     if (rc == 0) {
         rc = bdev_flush(&fs->dev);
     }
+    jnl_crash_point(fs, "commit");
     if (rc < 0) {
         /* A commit block may or may not be on disk: never reuse this place or tid. */
         jnl_fail(fs, tid, rc);
@@ -455,16 +505,7 @@ int jnl_commit(struct fs *fs)
         return rc;
     }
     j->head = pos + 1u;
-
-    /* The log was empty: it starts at this transaction now. */
-    if (be32(j->jsb.s_start) == 0u) {
-        set_be32(&j->jsb.s_start, start);
-        set_be32(&j->jsb.s_sequence, tid);
-        rc = jsb_write(fs);
-    }
-    if (rc == 0) {
-        rc = move_to_checkpoint(fs);
-    }
+    rc = move_to_checkpoint(fs);
     j->next_tid = tid + 1u;
     end_transaction(j);
     if (rc < 0) {
