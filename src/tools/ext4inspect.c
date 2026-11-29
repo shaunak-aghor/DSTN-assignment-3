@@ -14,6 +14,7 @@
  */
 #include "blockdev.h"
 #include "byteorder.h"
+#include "csum.h"
 #include "ext4_disk.h"
 #include "extent.h"
 #include "fs.h"
@@ -140,6 +141,8 @@ static const char *type_name(const struct ext4_inode *inode)
 static int cmd_inode(struct fs *fs, uint32_t ino)
 {
     struct ext4_inode inode;
+    uint32_t uid = 0;
+    uint32_t gid = 0;
     int rc = 0;
 
     rc = inode_read(fs, ino, &inode);
@@ -151,7 +154,9 @@ static int cmd_inode(struct fs *fs, uint32_t ino)
     printf("Inode: %u   Type: %s    Mode:  %04o   Flags: 0x%x\n", ino, type_name(&inode),
            le16(inode.i_mode) & 07777u, le32(inode.i_flags));
     printf("Generation: %u\n", le32(inode.i_generation));
-    printf("User: %u   Group: %u   Size: %llu\n", le16(inode.i_uid), le16(inode.i_gid),
+    uid = (uint32_t)le16(inode.i_uid) | ((uint32_t)le16(inode.l_i_uid_high) << 16);
+    gid = (uint32_t)le16(inode.i_gid) | ((uint32_t)le16(inode.l_i_gid_high) << 16);
+    printf("User: %u   Group: %u   Size: %llu\n", uid, gid,
            (unsigned long long)inode_size(&inode));
     printf("Links: %u   Blockcount: %u\n", le16(inode.i_links_count), le32(inode.i_blocks_lo));
     printf("ctime: %u  atime: %u  mtime: %u  dtime: %u\n", le32(inode.i_ctime),
@@ -161,8 +166,12 @@ static int cmd_inode(struct fs *fs, uint32_t ino)
     return 0;
 }
 
-/* Print one node of an extent tree: its header, then its index or leaf entries. */
-static void print_extent_node(const uint8_t *node, const char *where)
+/*
+ * Print one node of an extent tree: its header, then its index or leaf entries.
+ * capacity is the number of entries that fit in the node's buffer (4 or 340).
+ * Returns 0, or -1 if the header is not a valid extent header for that buffer.
+ */
+static int print_extent_node(const uint8_t *node, uint32_t capacity, const char *where)
 {
     const struct ext4_extent_header *eh = (const struct ext4_extent_header *)node;
     uint16_t entries = le16(eh->eh_entries);
@@ -171,6 +180,10 @@ static void print_extent_node(const uint8_t *node, const char *where)
 
     printf("%s: magic 0x%04x entries %u max %u depth %u\n", where, le16(eh->eh_magic),
            entries, le16(eh->eh_max), depth);
+    if (le16(eh->eh_magic) != EXT4_EXTENT_MAGIC || entries > capacity) {
+        fprintf(stderr, "%s: corrupt extent header\n", where);
+        return -1;
+    }
 
     for (i = 0; i < entries; i++) {
         const uint8_t *entry = node + 12u + 12u * i;
@@ -194,6 +207,7 @@ static void print_extent_node(const uint8_t *node, const char *where)
                    unwritten ? " unwritten" : "");
         }
     }
+    return 0;
 }
 
 static int cmd_extents(struct fs *fs, uint32_t ino)
@@ -203,6 +217,7 @@ static int cmd_extents(struct fs *fs, uint32_t ino)
     uint8_t block[BDEV_BLOCK_SIZE];
     uint16_t entries = 0;
     uint16_t i = 0;
+    uint32_t seed = 0;
     char where[64];
     int rc = 0;
 
@@ -217,11 +232,16 @@ static int cmd_extents(struct fs *fs, uint32_t ino)
     }
 
     root = (const uint8_t *)inode.i_block;
-    print_extent_node(root, "root (in inode)");
+    if (print_extent_node(root, 4u, "root (in inode)") < 0) {
+        return -1;
+    }
 
     /* Our trees have depth at most 1 (1.3), so one level of children is enough. */
     if (le16_at(root + 6) == 0u) {
         return 0;
+    }
+    if (fs->has_csum) {
+        seed = csum_inode_seed(fs->fs_seed, ino, le32(inode.i_generation));
     }
     entries = le16_at(root + 2);
     for (i = 0; i < entries; i++) {
@@ -232,14 +252,23 @@ static int cmd_extents(struct fs *fs, uint32_t ino)
             fprintf(stderr, "read block %u: error %d\n", leaf, rc);
             return -1;
         }
+        if (fs->has_csum && !csum_extblk_verify(seed, block, fs->block_size)) {
+            fprintf(stderr, "block %u: extent block checksum mismatch\n", leaf);
+            return -1;
+        }
         snprintf(where, sizeof(where), "block %u", leaf);
-        print_extent_node(block, where);
+        if (print_extent_node(block, 340u, where) < 0) {
+            return -1;
+        }
     }
     return 0;
 }
 
-/* Print every entry of one directory block, including empty ones and the tail. */
-static void print_dir_block(const uint8_t *block, uint32_t block_size, uint32_t pblk)
+/*
+ * Print every entry of one directory block, including empty ones and the tail.
+ * Returns 0, or -1 for a record that does not fit in the block.
+ */
+static int print_dir_block(const uint8_t *block, uint32_t block_size, uint32_t pblk)
 {
     uint32_t off = 0;
 
@@ -250,14 +279,17 @@ static void print_dir_block(const uint8_t *block, uint32_t block_size, uint32_t 
         uint8_t name_len = block[off + 6u];
         uint8_t type = block[off + 7u];
 
+        /* The record, and the name inside it, must lie inside the block. */
+        if (rec_len < 8u || off + rec_len > block_size || 8u + name_len > rec_len) {
+            printf("  off %4u: corrupt record (rec_len %u, name_len %u)\n", off, rec_len,
+                   name_len);
+            return -1;
+        }
         printf("  off %4u: inode %-6u rec_len %-5u name_len %-3u type 0x%02x  %.*s\n", off,
                ino, rec_len, name_len, type, (int)name_len, (const char *)block + off + 8u);
-        if (rec_len < 8u) {
-            printf("  rec_len < 8: stop\n");
-            return;
-        }
         off += rec_len;
     }
+    return 0;
 }
 
 static int cmd_dir(struct fs *fs, uint32_t ino)
@@ -267,6 +299,7 @@ static int cmd_dir(struct fs *fs, uint32_t ino)
     uint64_t size = 0;
     uint32_t nblocks = 0;
     uint32_t lblk = 0;
+    uint32_t seed = 0;
     int rc = 0;
 
     rc = inode_read(fs, ino, &inode);
@@ -279,6 +312,9 @@ static int cmd_dir(struct fs *fs, uint32_t ino)
         return -1;
     }
 
+    if (fs->has_csum) {
+        seed = csum_inode_seed(fs->fs_seed, ino, le32(inode.i_generation));
+    }
     size = inode_size(&inode);
     nblocks = (uint32_t)(size / fs->block_size);
     for (lblk = 0; lblk < nblocks; lblk++) {
@@ -295,7 +331,14 @@ static int cmd_dir(struct fs *fs, uint32_t ino)
             fprintf(stderr, "read block %llu: error %d\n", (unsigned long long)pblk, rc);
             return -1;
         }
-        print_dir_block(block, fs->block_size, (uint32_t)pblk);
+        if (fs->has_csum && !csum_dirblk_verify(seed, block, fs->block_size)) {
+            fprintf(stderr, "block %llu: directory block checksum mismatch\n",
+                    (unsigned long long)pblk);
+            return -1;
+        }
+        if (print_dir_block(block, fs->block_size, (uint32_t)pblk) < 0) {
+            return -1;
+        }
     }
     return 0;
 }
@@ -359,7 +402,12 @@ int main(int argc, char *argv[])
         return 2;
     }
     cmd = argv[2];
-    if (strcmp(cmd, "sb") != 0) {
+    if (strcmp(cmd, "sb") == 0) {
+        if (argc != 3) {
+            print_usage(argv[0]);
+            return 2;
+        }
+    } else {
         if (argc != 4 || parse_u32(argv[3], &number) != 0) {
             print_usage(argv[0]);
             return 2;

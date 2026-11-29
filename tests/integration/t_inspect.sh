@@ -62,5 +62,19 @@ done
 status=0
 "$INSPECT" "$img" inode notanumber >/dev/null 2>&1 || status=$?
 [ "$status" -eq 2 ] || fail "bad argument: exit status $status, expected 2"
+status=0
+"$INSPECT" "$img" sb extra >/dev/null 2>&1 || status=$?
+[ "$status" -eq 2 ] || fail "sb with an extra argument: exit status $status, expected 2"
+
+# 6. A large uid is printed in full (low and high 16 bits).
+debugfs -w -R "sif <$ino> uid 70000" "$img" >/dev/null 2>&1
+"$INSPECT" "$img" inode "$ino" | grep -q "User: 70000 " || fail "uid 70000 not printed"
+
+# 7. A damaged directory block is reported with exit status 1, not printed silently.
+root_blk=$(debugfs -R "bmap <2> 0" "$img" 2>/dev/null)
+printf '\x05\x00' | dd of="$img" bs=1 seek=$((root_blk * 4096 + 4)) conv=notrunc status=none
+status=0
+"$INSPECT" "$img" dir 2 >/dev/null 2>&1 || status=$?
+[ "$status" -eq 1 ] || fail "damaged directory: exit status $status, expected 1"
 
 pass
