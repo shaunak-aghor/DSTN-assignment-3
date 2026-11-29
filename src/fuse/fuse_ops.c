@@ -287,6 +287,40 @@ static int ext4_rename(const char *from, const char *to, unsigned int flags)
     return rc;
 }
 
+static int ext4_chmod(const char *path, mode_t mode, struct fuse_file_info *fi)
+{
+    int rc = 0;
+
+    (void)fi;
+    LOG_DEBUG("chmod path=%s mode=0%o", path, (unsigned)mode);
+    rc = fs_chmod(current_fs(), path, (uint32_t)mode);
+    LOG_DEBUG("chmod path=%s -> %d", path, rc);
+    return rc;
+}
+
+static int ext4_chown(const char *path, uid_t uid, gid_t gid, struct fuse_file_info *fi)
+{
+    int rc = 0;
+
+    (void)fi;
+    LOG_DEBUG("chown path=%s uid=%d gid=%d", path, (int)uid, (int)gid);
+    rc = fs_chown(current_fs(), path, (uint32_t)uid, (uint32_t)gid);
+    LOG_DEBUG("chown path=%s -> %d", path, rc);
+    return rc;
+}
+
+static int ext4_utimens(const char *path, const struct timespec tv[2],
+                        struct fuse_file_info *fi)
+{
+    int rc = 0;
+
+    (void)fi;
+    LOG_DEBUG("utimens path=%s", path);
+    rc = fs_utimens(current_fs(), path, tv);
+    LOG_DEBUG("utimens path=%s -> %d", path, rc);
+    return rc;
+}
+
 static const struct fuse_operations ops = {
     .init = ext4_init,
     .destroy = ext4_destroy,
@@ -305,6 +339,9 @@ static const struct fuse_operations ops = {
     .link = ext4_link,
     .symlink = ext4_symlink,
     .rename = ext4_rename,
+    .chmod = ext4_chmod,
+    .chown = ext4_chown,
+    .utimens = ext4_utimens,
 };
 
 const struct fuse_operations *ext4_fuse_ops(void)

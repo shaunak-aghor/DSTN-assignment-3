@@ -124,9 +124,59 @@ static void test_mkdir_rmdir(void)
     unlink(img);
 }
 
+static void test_chmod_chown_utimens(void)
+{
+    struct fs fs;
+    struct fs_caller who = {1000u, 1000u};
+    struct timespec times[2];
+    struct stat st;
+    uint32_t ino = 0;
+
+    CHECK_EQ(fresh_image(), 0);
+    CHECK_EQ(fs_mount(&fs, img, false), 0);
+    CHECK_EQ(fs_create(&fs, "/f", 0644u, &who, &ino), 0);
+
+    CHECK_EQ(fs_chmod(&fs, "/f", 0600u), 0);
+    CHECK_EQ(fs_getattr(&fs, "/f", &st), 0);
+    CHECK(S_ISREG(st.st_mode));
+    CHECK_EQ(st.st_mode & 07777u, 0600u);
+
+    /* Only the group changes; a uid above 16 bits keeps both halves. */
+    CHECK_EQ(fs_chown(&fs, "/f", FS_ID_UNCHANGED, 70000u), 0);
+    CHECK_EQ(fs_getattr(&fs, "/f", &st), 0);
+    CHECK_EQ(st.st_uid, (uid_t)1000u);
+    CHECK_EQ(st.st_gid, (gid_t)70000u);
+
+    /* atime omitted, mtime before 1970 with nanoseconds. */
+    times[0].tv_sec = 0;
+    times[0].tv_nsec = UTIME_OMIT;
+    times[1].tv_sec = -100;
+    times[1].tv_nsec = 5000;
+    CHECK_EQ(fs_utimens(&fs, "/f", times), 0);
+    CHECK_EQ(fs_getattr(&fs, "/f", &st), 0);
+    CHECK_EQ(st.st_mtim.tv_sec, (time_t)-100);
+    CHECK_EQ(st.st_mtim.tv_nsec, 5000L);
+    CHECK(st.st_atim.tv_sec > 1000000000);
+
+    /* After 2038: the epoch bits carry the extra seconds. */
+    times[0].tv_sec = 4102444800ll;
+    times[0].tv_nsec = 0;
+    times[1].tv_nsec = UTIME_OMIT;
+    CHECK_EQ(fs_utimens(&fs, "/f", times), 0);
+    CHECK_EQ(fs_getattr(&fs, "/f", &st), 0);
+    CHECK_EQ(st.st_atim.tv_sec, (time_t)4102444800ll);
+    CHECK_EQ(st.st_mtim.tv_sec, (time_t)-100);
+
+    CHECK_EQ(fs_chmod(&fs, "/missing", 0600u), -ENOENT);
+    fs_unmount(&fs);
+    CHECK(fsck_clean());
+    unlink(img);
+}
+
 int main(void)
 {
     RUN_TEST(test_create_write_unlink);
     RUN_TEST(test_mkdir_rmdir);
+    RUN_TEST(test_chmod_chown_utimens);
     TEST_SUMMARY();
 }

@@ -16,6 +16,7 @@
 #include "namei.h"
 
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 
 /* A directory with this many links cannot get another subdirectory (1.4). */
@@ -254,4 +255,104 @@ int fs_symlink(struct fs *fs, const char *target, const char *link_path,
 int fs_rename(struct fs *fs, const char *old_path, const char *new_path, uint32_t flags)
 {
     return do_rename(fs, old_path, new_path, flags);
+}
+
+/* Read the inode named by path, without following a link in the last component. */
+static int read_by_path(struct fs *fs, const char *path, uint32_t *ino,
+                        struct ext4_inode *inode)
+{
+    int rc = namei(fs, path, EXT4_ROOT_INO, false, ino);
+
+    if (rc < 0) {
+        return rc;
+    }
+    return inode_read(fs, *ino, inode);
+}
+
+/*
+ * Store seconds and nanoseconds in a time field and its *_extra field: the low
+ * 32 bits of the seconds go to the base (read back as signed), the rest as two
+ * epoch bits, and the nanoseconds in bits 2..31 (ext4 documentation, "Inode
+ * Timestamps"; the reverse of decode_seconds in fsops.c).
+ */
+static void encode_time(uint32_t *base, uint32_t *extra, int64_t sec, long nsec)
+{
+    int64_t low = (int64_t)(int32_t)(uint32_t)((uint64_t)sec & 0xFFFFFFFFu);
+    int64_t epoch = (sec - low) / 4294967296ll;
+    uint32_t extra_value = ((uint32_t)nsec << 2) | ((uint32_t)epoch & 3u);
+
+    set_le32(base, (uint32_t)((uint64_t)sec & 0xFFFFFFFFu));
+    set_le32(extra, extra_value);
+}
+
+int fs_chmod(struct fs *fs, const char *path, uint32_t mode)
+{
+    struct ext4_inode inode;
+    uint32_t ino = 0;
+    uint16_t old_mode = 0;
+    uint16_t new_mode = 0;
+    int rc = read_by_path(fs, path, &ino, &inode);
+
+    if (rc < 0) {
+        return rc;
+    }
+    /* Keep the type bits (0xF000), replace the permission bits (07777). */
+    old_mode = le16(inode.i_mode);
+    new_mode = (uint16_t)((old_mode & 0xF000u) | (mode & 07777u));
+    set_le16(&inode.i_mode, new_mode);
+    set_le32(&inode.i_ctime, (uint32_t)time(NULL));
+    return inode_write(fs, ino, &inode);
+}
+
+int fs_chown(struct fs *fs, const char *path, uint32_t uid, uint32_t gid)
+{
+    struct ext4_inode inode;
+    uint32_t ino = 0;
+    int rc = read_by_path(fs, path, &ino, &inode);
+
+    if (rc < 0) {
+        return rc;
+    }
+    if (uid != FS_ID_UNCHANGED) {
+        set_le16(&inode.i_uid, (uint16_t)(uid & 0xFFFFu));
+        set_le16(&inode.l_i_uid_high, (uint16_t)(uid >> 16));
+    }
+    if (gid != FS_ID_UNCHANGED) {
+        set_le16(&inode.i_gid, (uint16_t)(gid & 0xFFFFu));
+        set_le16(&inode.l_i_gid_high, (uint16_t)(gid >> 16));
+    }
+    set_le32(&inode.i_ctime, (uint32_t)time(NULL));
+    return inode_write(fs, ino, &inode);
+}
+
+int fs_utimens(struct fs *fs, const char *path, const struct timespec times[2])
+{
+    struct ext4_inode inode;
+    struct timespec now;
+    struct timespec atime;
+    struct timespec mtime;
+    uint32_t ino = 0;
+    int rc = read_by_path(fs, path, &ino, &inode);
+
+    if (rc < 0) {
+        return rc;
+    }
+    clock_gettime(CLOCK_REALTIME, &now);
+    atime = times[0];
+    mtime = times[1];
+    if (atime.tv_nsec == UTIME_NOW) {
+        atime = now;
+    }
+    if (mtime.tv_nsec == UTIME_NOW) {
+        mtime = now;
+    }
+
+    if (atime.tv_nsec != UTIME_OMIT) {
+        encode_time(&inode.i_atime, &inode.i_atime_extra, (int64_t)atime.tv_sec, atime.tv_nsec);
+    }
+    if (mtime.tv_nsec != UTIME_OMIT) {
+        encode_time(&inode.i_mtime, &inode.i_mtime_extra, (int64_t)mtime.tv_sec, mtime.tv_nsec);
+    }
+    encode_time(&inode.i_ctime, &inode.i_ctime_extra, (int64_t)now.tv_sec, now.tv_nsec);
+    return inode_write(fs, ino, &inode);
 }
