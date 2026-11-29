@@ -5,6 +5,8 @@
 #include "fs.h"
 #include "log.h"
 
+#include <string.h>
+
 static uint64_t combine_lo_hi(uint32_t lo, uint32_t hi)
 {
     uint64_t hi64 = (uint64_t)hi;
@@ -178,6 +180,17 @@ int sb_load(struct fs *fs)
         readonly = true;
     }
 
+    /*
+     * Writing assumes the sparse_super backup layout (groups 0, 1 and powers of
+     * 3, 5, 7; presentation 2.1). Without it, or with sparse_super2, other groups
+     * hold backups, so such an image is only read.
+     */
+    if ((ro_compat & EXT4_FEATURE_RO_COMPAT_SPARSE_SUPER) == 0u ||
+        (le32(sb.s_feature_compat) & EXT4_FEATURE_COMPAT_SPARSE_SUPER2) != 0u) {
+        LOG_WARN("superblock: backup layout is not sparse_super, mounting read-only");
+        readonly = true;
+    }
+
     has_csum = (ro_compat & EXT4_FEATURE_RO_COMPAT_METADATA_CSUM) != 0u;
     if (has_csum) {
         if (sb.s_checksum_type != EXT4_CRC32C_CHKSUM) {
@@ -198,5 +211,35 @@ int sb_load(struct fs *fs)
     fs->readonly = readonly;
     fs->has_csum = has_csum;
     fs->fs_seed = fs_seed;
+    return 0;
+}
+
+int sb_write(struct fs *fs)
+{
+    uint8_t block[BDEV_BLOCK_SIZE];
+    uint64_t sb_off = 1024u;
+    uint64_t blk = sb_off / fs->block_size;
+    size_t off_in_block = (size_t)(sb_off % fs->block_size);
+    int rc = 0;
+
+    if (fs->readonly) {
+        return -EROFS;
+    }
+    if (fs->has_csum) {
+        csum_sb_set(&fs->sb);
+    }
+
+    /* The superblock shares block 0 with the boot area: read, patch, write. */
+    rc = bdev_read(&fs->dev, blk, block);
+    if (rc < 0) {
+        LOG_ERR("superblock: read of block %llu failed: %d", (unsigned long long)blk, rc);
+        return rc;
+    }
+    memcpy(block + off_in_block, &fs->sb, sizeof(fs->sb));
+    rc = bdev_write(&fs->dev, blk, block);
+    if (rc < 0) {
+        LOG_ERR("superblock: write of block %llu failed: %d", (unsigned long long)blk, rc);
+        return rc;
+    }
     return 0;
 }

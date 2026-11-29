@@ -193,10 +193,42 @@ static void test_sb_base_image(void)
     bdev_close(&fs.dev);
 }
 
+/* An image without sparse_super keeps backups in every group: it is only read. */
+static void test_sb_non_sparse_is_readonly(void)
+{
+    char path[64];
+    char cmd[512];
+    struct fs fs;
+    int fd = -1;
+
+    strcpy(path, "/tmp/test_super_ns_XXXXXX");
+    fd = mkstemp(path);
+    CHECK(fd >= 0);
+    if (fd < 0) {
+        return;
+    }
+    close(fd);
+    snprintf(cmd, sizeof(cmd),
+             "PATH=$PATH:/usr/sbin:/sbin; rm -f %s && truncate -s 64M %s && "
+             "mkfs.ext4 -q -F -b 4096 -I 256 -g 8192 "
+             "-O ^sparse_super,^dir_index,^flex_bg,^64bit,^resize_inode,^ext_attr,"
+             "^orphan_file,^inline_data,^fast_commit,^metadata_csum_seed %s",
+             path, path, path);
+    CHECK_EQ(system(cmd), 0);
+
+    memset(&fs, 0, sizeof(fs));
+    CHECK_EQ(bdev_open(&fs.dev, path, true), 0);
+    CHECK_EQ(sb_load(&fs), 0);
+    CHECK(fs.readonly);
+    bdev_close(&fs.dev);
+    unlink(path);
+}
+
 int main(void)
 {
     RUN_TEST(test_sb_validation_cases);
     RUN_TEST(test_sb_block_counts);
     RUN_TEST(test_sb_base_image);
+    RUN_TEST(test_sb_non_sparse_is_readonly);
     TEST_SUMMARY();
 }
