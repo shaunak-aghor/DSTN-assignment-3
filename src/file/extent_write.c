@@ -339,14 +339,19 @@ static void root_insert_index(uint8_t *root, uint32_t lblk, uint64_t leaf)
     node_set_entries(root, (uint16_t)(count + 1u));
 }
 
-/* Leaf k is full: move its upper half into a new leaf block (presentation 1.3). */
+/*
+ * Leaf k is full: move its upper half into a new leaf block (presentation 1.3).
+ * The halves are taken from the leaf's actual entry count (170 + 170 for a full
+ * 4 KiB leaf), so a leaf with a smaller eh_max from another image also splits safely.
+ */
 static int split_leaf(struct fs *fs, uint32_t seed, struct ext4_inode *inode, uint32_t k,
                       uint8_t *leaf)
 {
     uint8_t *root = (uint8_t *)inode->i_block;
     uint64_t leaf_blk = idx_leaf(root, k);
-    uint32_t half = EXT_BLOCK_MAX / 2u;
-    uint32_t upper_count = node_entries(leaf) - half;
+    uint32_t entries = node_entries(leaf);
+    uint32_t half = entries / 2u;
+    uint32_t upper_count = entries - half;
     uint8_t *upper = NULL;
     uint64_t n = 0;
     uint32_t got = 0;
@@ -563,6 +568,7 @@ static int shrink_to_depth0(struct fs *fs, uint32_t seed, struct ext4_inode *ino
     }
 
     /* Collect the extents of every leaf, in order, while they fit in the root. */
+    memset(new_root, 0, sizeof(new_root));
     node_init(new_root, (uint16_t)EXT_ROOT_MAX, 0u);
     for (k = 0; k < nleaves && rc == 0; k++) {
         uint32_t count = 0;
