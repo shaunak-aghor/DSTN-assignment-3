@@ -1,4 +1,5 @@
 #include "bitmap.h"
+#include "bcache.h"
 #include "blockdev.h"
 #include "byteorder.h"
 #include "csum.h"
@@ -130,7 +131,7 @@ int bmp_load_block(struct fs *fs, uint32_t g, uint8_t *buf)
     }
 
     blk = gd_block_bitmap(fs, g);
-    rc = bdev_read(&fs->dev, blk, buf);
+    rc = bc_read(fs, blk, buf);
     if (rc < 0) {
         LOG_ERR("bitmap: read of block bitmap %u (group %u) failed: %d", blk, g, rc);
         return rc;
@@ -161,7 +162,7 @@ int bmp_load_inode(struct fs *fs, uint32_t g, uint8_t *buf)
     }
 
     blk = gd_inode_bitmap(fs, g);
-    rc = bdev_read(&fs->dev, blk, buf);
+    rc = bc_read(fs, blk, buf);
     if (rc < 0) {
         LOG_ERR("bitmap: read of inode bitmap %u (group %u) failed: %d", blk, g, rc);
         return rc;
@@ -191,7 +192,7 @@ int bmp_store_block(struct fs *fs, uint32_t g, const uint8_t *buf)
     saved = *gd;
 
     blk = gd_block_bitmap(fs, g);
-    rc = bdev_write(&fs->dev, blk, buf);
+    rc = bc_write(fs, blk, buf);
     if (rc < 0) {
         LOG_ERR("bitmap: write of block bitmap %u (group %u) failed: %d", blk, g, rc);
         return rc;
@@ -230,7 +231,7 @@ int bmp_store_inode(struct fs *fs, uint32_t g, const uint8_t *buf)
     saved = *gd;
 
     blk = gd_inode_bitmap(fs, g);
-    rc = bdev_write(&fs->dev, blk, buf);
+    rc = bc_write(fs, blk, buf);
     if (rc < 0) {
         LOG_ERR("bitmap: write of inode bitmap %u (group %u) failed: %d", blk, g, rc);
         return rc;

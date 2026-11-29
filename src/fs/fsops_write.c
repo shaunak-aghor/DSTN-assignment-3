@@ -12,12 +12,27 @@
 #include "file.h"
 #include "fs.h"
 #include "inode.h"
+#include "journal.h"
 #include "log.h"
 #include "namei.h"
 
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+
+/*
+ * End the transaction of one operation (presentation 2.3, "Our design: synchronous,
+ * one operation per transaction"): commit on success, so the change is durable when
+ * the operation returns; on failure drop it, so nothing of it reaches the disk.
+ */
+static int finish_tx(struct fs *fs, int rc)
+{
+    if (rc < 0) {
+        jnl_abort(fs);
+        return rc;
+    }
+    return jnl_commit(fs);
+}
 
 /* A directory with this many links cannot get another subdirectory (1.4). */
 #define MAX_LINKS 65000u
@@ -46,8 +61,8 @@ static int add_links(struct fs *fs, uint32_t ino, int delta)
     return inode_write(fs, ino, &inode);
 }
 
-int fs_create(struct fs *fs, const char *path, uint32_t mode, const struct fs_caller *who,
-              uint32_t *ino)
+static int create_op(struct fs *fs, const char *path, uint32_t mode,
+                     const struct fs_caller *who, uint32_t *ino)
 {
     char name[NAMEI_NAME_MAX + 1u];
     struct ext4_inode inode;
@@ -84,7 +99,8 @@ int fs_create(struct fs *fs, const char *path, uint32_t mode, const struct fs_ca
     return 0;
 }
 
-int fs_mkdir(struct fs *fs, const char *path, uint32_t mode, const struct fs_caller *who)
+static int mkdir_op(struct fs *fs, const char *path, uint32_t mode,
+                    const struct fs_caller *who)
 {
     char name[NAMEI_NAME_MAX + 1u];
     struct ext4_inode dir;
@@ -132,7 +148,7 @@ int fs_mkdir(struct fs *fs, const char *path, uint32_t mode, const struct fs_cal
     return add_links(fs, parent, 1);
 }
 
-int fs_unlink(struct fs *fs, const char *path)
+static int unlink_op(struct fs *fs, const char *path)
 {
     char name[NAMEI_NAME_MAX + 1u];
     struct ext4_inode inode;
@@ -172,7 +188,7 @@ int fs_unlink(struct fs *fs, const char *path)
     return add_links(fs, ino, -1);
 }
 
-int fs_rmdir(struct fs *fs, const char *path)
+static int rmdir_op(struct fs *fs, const char *path)
 {
     char name[NAMEI_NAME_MAX + 1u];
     struct ext4_inode inode;
@@ -227,34 +243,64 @@ int fs_rmdir(struct fs *fs, const char *path)
 
 ssize_t fs_write(struct fs *fs, uint32_t ino, const char *buf, size_t size, off_t off)
 {
+    ssize_t done = 0;
+    int rc = 0;
+
     if (off < 0) {
         return -EINVAL;
     }
-    return file_write(fs, ino, buf, size, (uint64_t)off);
+    jnl_begin(fs);
+    done = file_write(fs, ino, buf, size, (uint64_t)off);
+    if (done < 0) {
+        jnl_abort(fs);
+        return done;
+    }
+    /* Also a partial write is committed: those bytes and blocks are now in the file. */
+    rc = jnl_commit(fs);
+    if (rc < 0) {
+        return rc;
+    }
+    return done;
 }
 
 int fs_truncate(struct fs *fs, uint32_t ino, off_t size)
 {
+    int rc = 0;
+
     if (size < 0) {
         return -EINVAL;
     }
-    return file_truncate(fs, ino, (uint64_t)size);
+    jnl_begin(fs);
+    rc = file_truncate(fs, ino, (uint64_t)size);
+    return finish_tx(fs, rc);
 }
 
 int fs_link(struct fs *fs, const char *existing_path, const char *new_path)
 {
-    return do_link(fs, existing_path, new_path);
+    int rc = 0;
+
+    jnl_begin(fs);
+    rc = do_link(fs, existing_path, new_path);
+    return finish_tx(fs, rc);
 }
 
 int fs_symlink(struct fs *fs, const char *target, const char *link_path,
                const struct fs_caller *who)
 {
-    return do_symlink(fs, target, link_path, who->uid, who->gid);
+    int rc = 0;
+
+    jnl_begin(fs);
+    rc = do_symlink(fs, target, link_path, who->uid, who->gid);
+    return finish_tx(fs, rc);
 }
 
 int fs_rename(struct fs *fs, const char *old_path, const char *new_path, uint32_t flags)
 {
-    return do_rename(fs, old_path, new_path, flags);
+    int rc = 0;
+
+    jnl_begin(fs);
+    rc = do_rename(fs, old_path, new_path, flags);
+    return finish_tx(fs, rc);
 }
 
 /* Read the inode named by path, without following a link in the last component. */
@@ -269,16 +315,16 @@ static int read_by_path(struct fs *fs, const char *path, uint32_t *ino,
     return inode_read(fs, *ino, inode);
 }
 
+/* The range of an ext4 time with two epoch bits: -2^31 .. 2^34 - 2^31 - 1. */
+#define EXT4_TIME_MIN (-2147483648ll)
+#define EXT4_TIME_MAX (17179869184ll - 2147483648ll - 1ll)
+
 /*
  * Store seconds and nanoseconds in a time field and its *_extra field: the low
  * 32 bits of the seconds go to the base (read back as signed), the rest as two
  * epoch bits, and the nanoseconds in bits 2..31 (ext4 documentation, "Inode
  * Timestamps"; the reverse of decode_seconds in fsops.c).
  */
-/* The range of an ext4 time with two epoch bits: -2^31 .. 2^34 - 2^31 - 1. */
-#define EXT4_TIME_MIN (-2147483648ll)
-#define EXT4_TIME_MAX (17179869184ll - 2147483648ll - 1ll)
-
 static void encode_time(uint32_t *base, uint32_t *extra, int64_t sec, long nsec)
 {
     int64_t low = 0;
@@ -309,7 +355,7 @@ static bool valid_nsec(const struct timespec *t)
     return t->tv_nsec >= 0 && t->tv_nsec <= 999999999L;
 }
 
-int fs_chmod(struct fs *fs, const char *path, uint32_t mode)
+static int chmod_op(struct fs *fs, const char *path, uint32_t mode)
 {
     struct ext4_inode inode;
     uint32_t ino = 0;
@@ -328,7 +374,7 @@ int fs_chmod(struct fs *fs, const char *path, uint32_t mode)
     return inode_write(fs, ino, &inode);
 }
 
-int fs_chown(struct fs *fs, const char *path, uint32_t uid, uint32_t gid)
+static int chown_op(struct fs *fs, const char *path, uint32_t uid, uint32_t gid)
 {
     struct ext4_inode inode;
     uint32_t ino = 0;
@@ -349,7 +395,7 @@ int fs_chown(struct fs *fs, const char *path, uint32_t uid, uint32_t gid)
     return inode_write(fs, ino, &inode);
 }
 
-int fs_utimens(struct fs *fs, const char *path, const struct timespec times[2])
+static int utimens_op(struct fs *fs, const char *path, const struct timespec times[2])
 {
     struct ext4_inode inode;
     struct timespec now;
@@ -383,4 +429,68 @@ int fs_utimens(struct fs *fs, const char *path, const struct timespec times[2])
     }
     encode_time(&inode.i_ctime, &inode.i_ctime_extra, (int64_t)now.tv_sec, now.tv_nsec);
     return inode_write(fs, ino, &inode);
+}
+
+int fs_create(struct fs *fs, const char *path, uint32_t mode, const struct fs_caller *who,
+              uint32_t *ino)
+{
+    int rc = 0;
+
+    jnl_begin(fs);
+    rc = create_op(fs, path, mode, who, ino);
+    return finish_tx(fs, rc);
+}
+
+int fs_mkdir(struct fs *fs, const char *path, uint32_t mode, const struct fs_caller *who)
+{
+    int rc = 0;
+
+    jnl_begin(fs);
+    rc = mkdir_op(fs, path, mode, who);
+    return finish_tx(fs, rc);
+}
+
+int fs_unlink(struct fs *fs, const char *path)
+{
+    int rc = 0;
+
+    jnl_begin(fs);
+    rc = unlink_op(fs, path);
+    return finish_tx(fs, rc);
+}
+
+int fs_rmdir(struct fs *fs, const char *path)
+{
+    int rc = 0;
+
+    jnl_begin(fs);
+    rc = rmdir_op(fs, path);
+    return finish_tx(fs, rc);
+}
+
+int fs_chmod(struct fs *fs, const char *path, uint32_t mode)
+{
+    int rc = 0;
+
+    jnl_begin(fs);
+    rc = chmod_op(fs, path, mode);
+    return finish_tx(fs, rc);
+}
+
+int fs_chown(struct fs *fs, const char *path, uint32_t uid, uint32_t gid)
+{
+    int rc = 0;
+
+    jnl_begin(fs);
+    rc = chown_op(fs, path, uid, gid);
+    return finish_tx(fs, rc);
+}
+
+int fs_utimens(struct fs *fs, const char *path, const struct timespec times[2])
+{
+    int rc = 0;
+
+    jnl_begin(fs);
+    rc = utimens_op(fs, path, times);
+    return finish_tx(fs, rc);
 }

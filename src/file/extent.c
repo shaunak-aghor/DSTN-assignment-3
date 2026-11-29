@@ -1,4 +1,5 @@
 #include "extent.h"
+#include "bcache.h"
 #include "blockdev.h"
 #include "byteorder.h"
 #include "csum.h"
@@ -152,7 +153,7 @@ static int ext_walk(struct fs *fs, uint32_t inode_seed, const uint8_t *node,
         return -ENOMEM;
     }
 
-    rc = bdev_read(&fs->dev, child_blk, child_buf);
+    rc = bc_read(fs, child_blk, child_buf);
     if (rc < 0) {
         LOG_ERR("extent: read block %llu failed: %d", (unsigned long long)child_blk, rc);
         free(child_buf);

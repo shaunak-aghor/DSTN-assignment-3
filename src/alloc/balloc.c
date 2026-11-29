@@ -3,6 +3,7 @@
 #include "byteorder.h"
 #include "ext4_disk.h"
 #include "fs.h"
+#include "journal.h"
 #include "log.h"
 #include "super.h"
 
@@ -20,15 +21,17 @@ struct run {
  * Returns true and the run in *found when a full-length run exists.
  * Otherwise returns false; *longest is updated if a longer partial run was seen.
  */
-static bool find_run(const uint8_t *bitmap, uint32_t group, uint32_t from, uint32_t count,
-                     uint32_t want, struct run *found, struct run *longest)
+static bool find_run(const struct fs *fs, const uint8_t *bitmap, uint32_t group, uint32_t from,
+                     uint32_t count, uint32_t want, struct run *found, struct run *longest)
 {
+    uint64_t group_start = group_first_block(fs, group);
     uint32_t bit = 0;
     uint32_t run_start = from;
     uint32_t run_len = 0;
 
     for (bit = from; bit < count; bit++) {
-        if (bmp_test(bitmap, bit)) {
+        /* A block freed since the last checkpoint is not reused yet (quarantine, 2.3). */
+        if (bmp_test(bitmap, bit) || jnl_is_quarantined(fs, group_start + bit)) {
             run_len = 0;
             continue;
         }
@@ -152,7 +155,7 @@ int balloc(struct fs *fs, uint64_t goal, uint32_t want, uint64_t *start, uint32_
             free(bitmap);
             return rc;
         }
-        have_full = find_run(bitmap, g, from, count, want, &found, &longest);
+        have_full = find_run(fs, bitmap, g, from, count, want, &found, &longest);
     }
 
     /* Step 3: no full-length run; take the longest run seen. */
@@ -216,8 +219,11 @@ static int free_in_group(struct fs *fs, uint32_t g, uint32_t bit, uint32_t len,
     if (rc < 0) {
         *gd = saved_gd;
         fs->sb = saved_sb;
+        return rc;
     }
-    return rc;
+
+    /* An old log copy of these blocks may still exist until the checkpoint. */
+    return jnl_quarantine_add(fs, group_first_block(fs, g) + bit, len);
 }
 
 int bfree(struct fs *fs, uint64_t start, uint32_t len)

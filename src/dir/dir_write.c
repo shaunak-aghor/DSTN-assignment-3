@@ -8,6 +8,7 @@
  */
 #include "dir.h"
 #include "alloc.h"
+#include "bcache.h"
 #include "blockdev.h"
 #include "byteorder.h"
 #include "csum.h"
@@ -64,7 +65,7 @@ static void put_entry(uint8_t *buf, uint32_t off, uint32_t ino, uint32_t rec_len
 
 static int read_dir_block(struct fs *fs, uint32_t seed, uint64_t blk, uint8_t *buf)
 {
-    int rc = bdev_read(&fs->dev, blk, buf);
+    int rc = bc_read(fs, blk, buf);
 
     if (rc < 0) {
         return rc;
@@ -85,7 +86,7 @@ static int write_dir_block(struct fs *fs, uint32_t seed, uint64_t blk, uint8_t *
             return rc;
         }
     }
-    return bdev_write(&fs->dev, blk, buf);
+    return bc_write(fs, blk, buf);
 }
 
 /* rec_len must be at least 8, a multiple of 4, and stay inside the block. */
