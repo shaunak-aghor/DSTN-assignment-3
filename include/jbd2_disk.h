@@ -102,7 +102,10 @@ struct commit_header {
 
 _Static_assert(sizeof(struct commit_header) == 64, "commit_header must be 64 bytes");
 
-/* Revoke block header (16 bytes), followed by 64-bit big-endian block numbers. */
+/*
+ * Revoke block header (16 bytes), followed by big-endian block numbers:
+ * 64-bit when JBD2_FEATURE_INCOMPAT_64BIT is set, or 32-bit when clear.
+ */
 typedef struct jbd2_journal_revoke_header_s {
     journal_header_t r_header;
     uint32_t r_count;
