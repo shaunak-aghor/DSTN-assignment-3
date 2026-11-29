@@ -99,6 +99,13 @@ static int sb_validate_geometry(const struct ext4_super_block *sb, uint32_t *out
         return -EINVAL;
     }
 
+    /* struct ext4_inode and its checksum cover exactly 256 bytes (1.1). */
+    if (isz != (uint32_t)sizeof(struct ext4_inode)) {
+        LOG_ERR("superblock: inode size %u is not supported (only %zu)",
+                isz, sizeof(struct ext4_inode));
+        return -EINVAL;
+    }
+
     blocks_count = sb_blocks_count(sb);
     first_data = le32(sb->s_first_data_block);
     if (block_size == 1024u && first_data == 0u) {
