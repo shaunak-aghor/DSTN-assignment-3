@@ -180,7 +180,9 @@ static int print_extent_node(const uint8_t *node, uint32_t capacity, const char 
 
     printf("%s: magic 0x%04x entries %u max %u depth %u\n", where, le16(eh->eh_magic),
            entries, le16(eh->eh_max), depth);
-    if (le16(eh->eh_magic) != EXT4_EXTENT_MAGIC || entries > capacity) {
+    /* Same rules as the tree walker: entries <= eh_max <= what fits in the buffer. */
+    if (le16(eh->eh_magic) != EXT4_EXTENT_MAGIC || le16(eh->eh_max) > capacity ||
+        entries > le16(eh->eh_max)) {
         fprintf(stderr, "%s: corrupt extent header\n", where);
         return -1;
     }
