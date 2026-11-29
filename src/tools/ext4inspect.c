@@ -279,8 +279,9 @@ static int print_dir_block(const uint8_t *block, uint32_t block_size, uint32_t p
         uint8_t name_len = block[off + 6u];
         uint8_t type = block[off + 7u];
 
-        /* The record, and the name inside it, must lie inside the block. */
-        if (rec_len < 8u || off + rec_len > block_size || 8u + name_len > rec_len) {
+        /* The record (a multiple of 4 bytes) and its name must lie inside the block. */
+        if (rec_len < 8u || (rec_len % 4u) != 0u || off + rec_len > block_size ||
+            8u + name_len > rec_len) {
             printf("  off %4u: corrupt record (rec_len %u, name_len %u)\n", off, rec_len,
                    name_len);
             return -1;
@@ -288,6 +289,12 @@ static int print_dir_block(const uint8_t *block, uint32_t block_size, uint32_t p
         printf("  off %4u: inode %-6u rec_len %-5u name_len %-3u type 0x%02x  %.*s\n", off,
                ino, rec_len, name_len, type, (int)name_len, (const char *)block + off + 8u);
         off += rec_len;
+    }
+
+    /* The rec_len values add up to exactly the block size (1.4). */
+    if (off != block_size) {
+        printf("  records end at %u, not at the block end %u\n", off, block_size);
+        return -1;
     }
     return 0;
 }
