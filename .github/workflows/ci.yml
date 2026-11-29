@@ -19,3 +19,6 @@ jobs:
 
       - name: Which compiler?
         run: gcc --version
+
+      - name: Fail on purpose
+        run: exit 1
