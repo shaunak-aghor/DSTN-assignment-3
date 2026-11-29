@@ -107,6 +107,17 @@ static void test_sb_validation_cases(void)
     bdev_close(&fs.dev);
     unlink(path);
 
+    /* Inode sizes other than 256 are refused. */
+    build_valid_sb(&sb);
+    set_le16(&sb.s_inode_size, 512u);
+    csum_sb_set(&sb);
+    write_temp_sb_image(&sb, path);
+    memset(&fs, 0, sizeof(fs));
+    CHECK_EQ(bdev_open(&fs.dev, path, false), 0);
+    CHECK_EQ(sb_load(&fs), -EINVAL);
+    bdev_close(&fs.dev);
+    unlink(path);
+
     /* A checksum type other than CRC32C is refused. */
     build_valid_sb(&sb);
     sb.s_checksum_type = 0u;
