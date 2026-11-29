@@ -51,6 +51,15 @@ void sb_set_free_blocks_count(struct ext4_super_block *sb, uint64_t count);
 int sb_load(struct fs *fs);
 
 /*
+ * Write fs->sb back to byte 1024 of the image, with a new checksum if metadata_csum
+ * is enabled. Only the primary copy is written; backup copies are updated only by
+ * mkfs, resize2fs and e2fsck (presentation 2.1).
+ * fs: mounted, writable filesystem.
+ * Returns 0 on success or a negative errno.
+ */
+int sb_write(struct fs *fs);
+
+/*
  * Load all group descriptors from the block after the superblock into fs->gd
  * and verify each descriptor's checksum when metadata_csum is enabled.
  * fs: filesystem state with superblock already loaded via sb_load().
@@ -105,5 +114,19 @@ uint32_t group_first_block(const struct fs *fs, uint32_t group);
  * group: 0-based block group index.
  */
 bool group_has_super(uint32_t group);
+
+/*
+ * Write the in-memory descriptor of group (fs->gd[group]) to the primary group
+ * descriptor table, with a new descriptor checksum if metadata_csum is enabled.
+ * fs: mounted, writable filesystem. group: 0-based block group index.
+ * Returns 0 on success or a negative errno.
+ */
+int gd_write(struct fs *fs, uint32_t group);
+
+/*
+ * Return the number of blocks that the group descriptor table occupies.
+ * fs: filesystem state with superblock loaded.
+ */
+uint32_t gdt_block_count(const struct fs *fs);
 
 #endif

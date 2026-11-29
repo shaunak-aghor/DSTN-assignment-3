@@ -6,6 +6,7 @@
 #include "log.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 int gdt_load(struct fs *fs)
 {
@@ -124,4 +125,50 @@ bool group_has_super(uint32_t group)
     }
 
     return false;
+}
+
+uint32_t gdt_block_count(const struct fs *fs)
+{
+    uint32_t bytes = fs->n_groups * (uint32_t)sizeof(struct ext4_group_desc);
+    uint32_t blocks = bytes / fs->block_size;
+
+    if (bytes % fs->block_size != 0u) {
+        blocks = blocks + 1u;
+    }
+    return blocks;
+}
+
+int gd_write(struct fs *fs, uint32_t group)
+{
+    uint8_t block[BDEV_BLOCK_SIZE];
+    struct ext4_group_desc *gd = gd_get(fs, group);
+    uint32_t first_data = le32(fs->sb.s_first_data_block);
+    uint32_t byte_off = group * (uint32_t)sizeof(struct ext4_group_desc);
+    uint32_t blk = first_data + 1u + byte_off / fs->block_size;
+    uint32_t off_in_block = byte_off % fs->block_size;
+    int rc = 0;
+
+    if (gd == NULL) {
+        return -EINVAL;
+    }
+    if (fs->readonly) {
+        return -EROFS;
+    }
+    if (fs->has_csum) {
+        csum_gd_set(fs->fs_seed, group, gd);
+    }
+
+    /* Several descriptors share one block: read, patch this one, write. */
+    rc = bdev_read(&fs->dev, blk, block);
+    if (rc < 0) {
+        LOG_ERR("gdt: read of block %u failed: %d", blk, rc);
+        return rc;
+    }
+    memcpy(block + off_in_block, gd, sizeof(*gd));
+    rc = bdev_write(&fs->dev, blk, block);
+    if (rc < 0) {
+        LOG_ERR("gdt: write of block %u failed: %d", blk, rc);
+        return rc;
+    }
+    return 0;
 }
