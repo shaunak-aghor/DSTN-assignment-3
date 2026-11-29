@@ -166,16 +166,10 @@ static int readdir_entry_cb(uint32_t ino, uint8_t file_type, const char *name,
     return ctx->fill(ctx->arg, name, ino, file_type);
 }
 
-int fs_readdir(struct fs *fs, const char *path, fs_fill_dir_cb fill, void *arg)
+int fs_readdir_ino(struct fs *fs, uint32_t ino, fs_fill_dir_cb fill, void *arg)
 {
     struct readdir_ctx ctx;
-    uint32_t ino = 0;
     int rc = 0;
-
-    rc = namei(fs, path, EXT4_ROOT_INO, true, &ino);
-    if (rc < 0) {
-        return rc;
-    }
 
     ctx.fill = fill;
     ctx.arg = arg;
@@ -185,6 +179,35 @@ int fs_readdir(struct fs *fs, const char *path, fs_fill_dir_cb fill, void *arg)
     }
 
     /* A positive value means the callback stopped early (buffer full); that is not an error. */
+    return 0;
+}
+
+int fs_readdir(struct fs *fs, const char *path, fs_fill_dir_cb fill, void *arg)
+{
+    uint32_t ino = 0;
+    int rc = namei(fs, path, EXT4_ROOT_INO, true, &ino);
+
+    if (rc < 0) {
+        return rc;
+    }
+    return fs_readdir_ino(fs, ino, fill, arg);
+}
+
+int fs_opendir(struct fs *fs, const char *path, uint32_t *ino)
+{
+    struct ext4_inode inode;
+    int rc = namei(fs, path, EXT4_ROOT_INO, true, ino);
+
+    if (rc < 0) {
+        return rc;
+    }
+    rc = inode_read(fs, *ino, &inode);
+    if (rc < 0) {
+        return rc;
+    }
+    if (!inode_is_dir(&inode)) {
+        return -ENOTDIR;
+    }
     return 0;
 }
 

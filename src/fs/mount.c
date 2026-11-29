@@ -4,6 +4,7 @@
 #include "extent.h"
 #include "inode.h"
 #include "journal.h"
+#include "orphan.h"
 #include "recovery.h"
 #include "log.h"
 #include "super.h"
@@ -110,6 +111,25 @@ static int recover_and_load_journal(struct fs *fs)
     return rc;
 }
 
+/* Step 4 of the mount sequence, in one transaction. */
+static int cleanup_orphans(struct fs *fs)
+{
+    uint32_t count = 0;
+    int rc = 0;
+
+    if (fs->readonly || le32(fs->sb.s_last_orphan) == 0u) {
+        return 0;
+    }
+    jnl_begin(fs);
+    rc = orphan_cleanup(fs, &count);
+    if (rc < 0) {
+        jnl_abort(fs);
+        return rc;
+    }
+    LOG_INFO("mount: %u orphan inodes finished", count);
+    return jnl_commit(fs);
+}
+
 int fs_mount(struct fs *fs, const char *image_path, bool readonly)
 {
     uint32_t incompat = 0;
@@ -142,6 +162,15 @@ int fs_mount(struct fs *fs, const char *image_path, bool readonly)
     /* Step 3: journal recovery runs before any other access (2.5). */
     rc = recover_and_load_journal(fs);
     if (rc < 0) {
+        gdt_free(fs);
+        bdev_close(&fs->dev);
+        return rc;
+    }
+
+    /* Step 4: finish the deletes and truncates on the orphan list (2.5). */
+    rc = cleanup_orphans(fs);
+    if (rc < 0) {
+        jnl_unload(fs);
         gdt_free(fs);
         bdev_close(&fs->dev);
         return rc;
@@ -187,6 +216,9 @@ void fs_unmount(struct fs *fs)
     if (rc < 0) {
         LOG_ERR("unmount: the image was not closed cleanly: %d", rc);
     }
+    free(fs->open_inodes);
+    fs->open_inodes = NULL;
+    fs->open_count = 0;
     gdt_free(fs);
     bdev_close(&fs->dev);
 }

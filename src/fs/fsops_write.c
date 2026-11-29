@@ -15,6 +15,7 @@
 #include "journal.h"
 #include "log.h"
 #include "namei.h"
+#include "orphan.h"
 
 #include <string.h>
 #include <sys/stat.h>
@@ -182,10 +183,19 @@ static int unlink_op(struct fs *fs, const char *path)
     if (rc < 0) {
         return rc;
     }
-    if (le16(inode.i_links_count) <= 1u) {
-        return file_release(fs, ino, false);
+    if (le16(inode.i_links_count) > 1u) {
+        return add_links(fs, ino, -1);
     }
-    return add_links(fs, ino, -1);
+
+    /* Still open: keep the inode on the orphan list until the last close (2.5). */
+    if (orphan_is_open(fs, ino)) {
+        rc = add_links(fs, ino, -1);
+        if (rc < 0) {
+            return rc;
+        }
+        return orphan_add(fs, ino);
+    }
+    return file_release(fs, ino, false);
 }
 
 static int rmdir_op(struct fs *fs, const char *path)
@@ -528,5 +538,34 @@ int fs_utimens(struct fs *fs, const char *path, const struct timespec times[2])
         return rc;
     }
     rc = utimens_op(fs, path, times);
+    return finish_tx(fs, rc);
+}
+
+void fs_file_opened(struct fs *fs, uint32_t ino)
+{
+    if (orphan_note_open(fs, ino) < 0) {
+        LOG_ERR("open: cannot record that inode %u is open", ino);
+    }
+}
+
+int fs_release(struct fs *fs, uint32_t ino)
+{
+    struct ext4_inode inode;
+    int rc = 0;
+
+    if (!orphan_note_close(fs, ino)) {
+        return 0;
+    }
+    rc = inode_read(fs, ino, &inode);
+    if (rc < 0 || le16(inode.i_links_count) != 0u) {
+        return rc;
+    }
+
+    /* The last close of an unlinked file: take it off the orphan list and free it. */
+    jnl_begin(fs);
+    rc = orphan_del(fs, ino);
+    if (rc == 0) {
+        rc = file_release(fs, ino, false);
+    }
     return finish_tx(fs, rc);
 }

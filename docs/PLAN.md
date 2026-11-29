@@ -54,7 +54,6 @@ DSTN-assignment-3/
 │   ├── jbd/journal.c
 │   ├── jbd/checkpoint.c
 │   ├── jbd/recovery.c
-│   ├── jbd/orphan.c
 │   ├── meta/crc32c.c
 │   ├── meta/csum.c
 │   ├── meta/super.c
@@ -72,6 +71,7 @@ DSTN-assignment-3/
 │   ├── path/rename.c
 │   ├── fs/mount.c
 │   ├── fs/fsops.c
+│   ├── fs/orphan.c
 │   ├── backup/backup.c
 │   │
 │   ├── fuse/                     -> build/<mode>/ext4fuse (only place with #include <fuse.h>)
@@ -133,7 +133,8 @@ Layers from top to bottom. A header may include only headers of its own layer or
 | `blockdev.h` | `block/blockdev.c` | `bdev_open(dev, path, writable)`, `bdev_close(dev)`, `bdev_read(dev, blk, buf)`, `bdev_write(dev, blk, buf)`, `bdev_read_bytes(dev, off, len, buf)`, `bdev_flush(dev)` | 1.1 |
 | `bcache.h` | `block/bcache.c` | `bc_read(fs, blk, buf)`, `bc_write(fs, blk, buf)`: inside a transaction metadata goes into it (and `jnl_abort` can drop it); without one (no journal, or read-only checks) it is written home at once. Reads see transaction → checkpoint list → disk; `bc_list_*` | 2.3, 2.4 |
 | `journal.h` | `jbd/journal.c`, `jbd/checkpoint.c` | `jnl_load(fs, map, n)`, `jnl_begin(fs)`, `jnl_commit(fs)`, `jnl_abort(fs)`, `jnl_checkpoint(fs)`, `jnl_quarantine_add()`, `jnl_is_quarantined()`, `jnl_unload()` | 2.3, 2.4 |
-| `recovery.h` | `jbd/recovery.c`, `jbd/orphan.c` | `jnl_recover()` (scan, revoke, replay), `orphan_add()`, `orphan_del()`, `orphan_cleanup()` | 2.5 |
+| `recovery.h` | `jbd/recovery.c` | `jnl_recover(fs, map, n, &replayed)` (scan, revoke, replay) | 2.5 |
+| `orphan.h` | `fs/orphan.c` | `orphan_add()`, `orphan_del()`, `orphan_cleanup()`, open-inode table; in the top layer because finishing an orphan needs `file_release` | 2.5 |
 | **Metadata layer** | | | |
 | `crc32c.h` | `meta/crc32c.c` | `crc32c(seed, buf, len)` | 2.1 |
 | `csum.h` | `meta/csum.c` | `csum_sb_set/verify()`, `csum_gd_set/verify()`, `csum_bitmap_set/verify()`, `csum_inode_set/verify()`, `csum_dirblk_set/verify()`, `csum_extblk_set/verify()`, fs seed and inode seed | 2.1 |
@@ -215,7 +216,17 @@ Stream C can start the journal format code (`jbd2_disk.h`, writing descriptor an
 parsing logs written by `debugfs` or the kernel) during M1 and M2, before it is connected to the
 other layers in M3.
 
-## 6. Open points
+## 6. Deviations from the presentation
+
+- **Orphan list and FUSE (2.5, case 1).** The high-level libfuse API cannot keep an unlinked open file
+  reachable: `fstat` on it reaches libfuse without a path and fails with `ESTALE` before our code runs.
+  So the daemon uses libfuse's default: the file is renamed to `.fuse_hidden*` and unlinked at the last
+  close. The orphan list is implemented and used by `fs_unlink`/`fs_release` (tested in
+  `tests/unit/test_orphan.c`), and orphans on disk (left by Linux, or a truncate) are finished at mount.
+  Using it through FUSE would need the low-level API.
+- **Orphan code location.** `orphan.c` is in `src/fs/`, not `src/jbd/`, because it calls the file layer.
+
+## 7. Open points
 
 - Who owns which stream.
 - Whether revoke records are written (stretch goal) or only parsed.
