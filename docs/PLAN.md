@@ -26,7 +26,7 @@ DSTN-assignment-3/
 ├── include/                      public headers (one per module, see section 2.1)
 │   ├── common.h                  shared includes, struct fs forward declaration, MIN/MAX
 │   ├── log.h                     LOG_DEBUG ... LOG_ERR
-│   ├── endian.h                  le16/le32/le64, be32, set_le32 ..., lo/hi combiners
+│   ├── byteorder.h               le16/le32/le64, be32, set_le32 ..., lo/hi combiners
 │   ├── ext4_disk.h               ext4 on-disk structs and constants (little-endian)
 │   ├── jbd2_disk.h               JBD2 on-disk structs and constants (big-endian)
 │   ├── fs.h                      struct fs, fs_mount, fs_unmount
@@ -126,7 +126,7 @@ Layers from top to bottom. A header may include only headers of its own layer or
 | **Common** | | | |
 | `common.h` | — | standard includes, `struct fs;`, `MIN`, `MAX`, `DIV_ROUND_UP` | — |
 | `log.h` | `util/log.c` | `LOG_DEBUG/INFO/WARN/ERR(fmt, ...)`, `log_init()` reads `EXT4FUSE_LOG` | — |
-| `endian.h` | — (static inline) | `le16()`, `le32()`, `le64()`, `be32()`, `set_le16()`, `set_le32()`, `set_be32()` | conventions |
+| `byteorder.h` | — (static inline) | `le16()`, `le32()`, `le64()`, `be32()`, `set_le16()`, `set_le32()`, `set_be32()` | conventions |
 | `ext4_disk.h` | — | `struct ext4_super_block` (1024 B), `struct ext4_group_desc` (32 B), `struct ext4_inode` (256 B), `struct ext4_extent_header/idx/extent` (12 B each), `struct ext4_dir_entry_2`, `struct ext4_dir_entry_tail`, feature and flag constants, `_Static_assert` on every size | 1.1, 1.3, 1.4 |
 | `jbd2_disk.h` | — | `journal_superblock_t`, `journal_header_t`, `journal_block_tag3_t`, `commit_header`, `jbd2_journal_revoke_header_t`, block types, magic `0xC03B3998` | 2.3 |
 | **Block layer** | | | |
@@ -189,7 +189,7 @@ passes its gate.
 
 | # | Milestone | Content | Gate |
 |---|---|---|---|
-| M0 | Skeleton | Makefile, `log.h`, `endian.h`, on-disk headers with static asserts, `mkimg.sh`, unit test runner, a FUSE daemon that mounts an empty root | `make test` runs; the daemon mounts and unmounts |
+| M0 | Skeleton | Makefile, `log.h`, `byteorder.h`, on-disk headers with static asserts, `mkimg.sh`, unit test runner, a FUSE daemon that mounts an empty root | `make test` runs; the daemon mounts and unmounts |
 | M1 | Read-only mount (1.1, 1.3, 1.4, 2.1 read side) | blockdev, crc32c, superblock and GDT validation, inode read, extent map (any depth), dir iterate and lookup, namei, readlink; FUSE `getattr`, `readdir`, `open`, `read`, `readlink`, `statfs` | Images filled with `debugfs -w`: `ls -lR` and `cmp` on every file give the same result as `debugfs`; a corrupted checksum gives `EIO` |
 | M2 | Writing without journal (1.2, 1.3, 1.4, 2.1 write side) | bitmaps, inode and block allocation with goal, extent insert/remove and depth 0 to 1, dir add/remove, file write/truncate, link, unlink, symlink, mkdir, rmdir, rename, chmod, utimens; checksums on every written block | Integration tests for every operation; `e2fsck -fn` clean after each |
 | M3 | Journal and checkpoint (2.3, 2.4) | block cache with pinning, transaction per operation, descriptor/commit blocks, circular log, checkpoint when the log is full and at unmount, quarantine | `debugfs -R logdump` shows our transactions; `e2fsck -fn` clean; image mounted by the Linux driver |

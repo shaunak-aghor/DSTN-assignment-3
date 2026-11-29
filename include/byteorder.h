@@ -1,5 +1,5 @@
-#ifndef EXT4FUSE_ENDIAN_H
-#define EXT4FUSE_ENDIAN_H
+#ifndef EXT4FUSE_BYTEORDER_H
+#define EXT4FUSE_BYTEORDER_H
 
 #include <stdint.h>
 

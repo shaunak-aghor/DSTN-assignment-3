@@ -1,5 +1,5 @@
 #include "common.h"
-#include "endian.h"
+#include "byteorder.h"
 #include "check.h"
 
 static void test_le_bytes(void)
