@@ -61,4 +61,49 @@ int fs_readlink(struct fs *fs, const char *path, char *buf, size_t size);
  */
 int fs_statfs(struct fs *fs, struct statvfs *st);
 
+/* The calling user, taken from the FUSE request; new inodes belong to them. */
+struct fs_caller {
+    uint32_t uid;
+    uint32_t gid;
+};
+
+/*
+ * Create a regular file (open with O_CREAT): allocate an inode in the parent's
+ * group, fill it (mode, owner, times, one link, empty extent tree) and add its
+ * name to the parent directory. ino: output, the new inode number.
+ * Returns 0, -EEXIST, -ENOENT/-ENOTDIR for a bad parent, -ENOSPC, ...
+ */
+int fs_create(struct fs *fs, const char *path, uint32_t mode, const struct fs_caller *who,
+              uint32_t *ino);
+
+/*
+ * Create a directory: a new inode with "." and "..", two links ("." and the entry
+ * in the parent), and one more link for the parent ("..") (1.4).
+ */
+int fs_mkdir(struct fs *fs, const char *path, uint32_t mode, const struct fs_caller *who);
+
+/*
+ * Remove a name that is not a directory. The link count goes down by one; at 0 the
+ * blocks and the inode are freed (presentation 1.4, "unlink").
+ * Returns 0, -ENOENT, -EISDIR, ...
+ */
+int fs_unlink(struct fs *fs, const char *path);
+
+/*
+ * Remove an empty directory: its entry, its blocks and its inode; the parent loses
+ * the link from "..". Returns 0, -ENOTEMPTY, -ENOTDIR, -EBUSY for "/", ...
+ */
+int fs_rmdir(struct fs *fs, const char *path);
+
+/*
+ * Write size bytes at offset off of the open file ino.
+ * Returns the number of bytes written or -errno.
+ */
+ssize_t fs_write(struct fs *fs, uint32_t ino, const char *buf, size_t size, off_t off);
+
+/*
+ * Set the size of file ino (truncate and open with O_TRUNC).
+ */
+int fs_truncate(struct fs *fs, uint32_t ino, off_t size);
+
 #endif

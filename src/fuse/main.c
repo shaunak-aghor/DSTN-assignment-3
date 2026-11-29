@@ -10,11 +10,13 @@
 /*
  * Options always passed to FUSE:
  *   -s                      single-threaded (AGENTS.md, section 3)
- *   -o ro                   read-only until writing is implemented (milestone M2)
  *   -o default_permissions  the kernel checks permission bits from getattr
+ * "-o ro" is added when sb_load decides the image may only be read.
  */
-static const char *const fixed_options[] = {"-s", "-o", "ro", "-o", "default_permissions"};
-#define FIXED_OPTION_COUNT 5
+static const char *const fixed_options[] = {"-s", "-o", "default_permissions"};
+#define FIXED_OPTION_COUNT 3
+static const char *const readonly_options[] = {"-o", "ro"};
+#define READONLY_OPTION_COUNT 2
 
 static void print_usage(const char *prog)
 {
@@ -40,7 +42,7 @@ int main(int argc, char *argv[])
     image_path = argv[1];
 
     /* Run the mount sequence before FUSE starts, so a bad image is never mounted (2.5). */
-    rc = fs_mount(&fs, image_path, true);
+    rc = fs_mount(&fs, image_path, false);
     if (rc < 0) {
         fprintf(stderr, "%s: cannot mount '%s': %s\n", argv[0], image_path, strerror(-rc));
         return 1;
@@ -48,9 +50,9 @@ int main(int argc, char *argv[])
 
     /*
      * Build [prog, MOUNTPOINT, user options, fixed options]; IMAGE is not passed to FUSE.
-     * The fixed options come last, so a user "-o rw" cannot undo "-o ro".
+     * The fixed options come last, so a user "-o rw" cannot undo a forced "-o ro".
      */
-    fuse_argc = argc - 1 + FIXED_OPTION_COUNT;
+    fuse_argc = argc - 1 + FIXED_OPTION_COUNT + READONLY_OPTION_COUNT;
     fuse_argv = calloc((size_t)fuse_argc + 1u, sizeof(char *));
     if (fuse_argv == NULL) {
         fs_unmount(&fs);
@@ -68,6 +70,13 @@ int main(int argc, char *argv[])
         fuse_argv[out] = (char *)fixed_options[i];
         out++;
     }
+    if (fs.readonly) {
+        for (i = 0; i < READONLY_OPTION_COUNT; i++) {
+            fuse_argv[out] = (char *)readonly_options[i];
+            out++;
+        }
+    }
+    fuse_argc = out;
 
     /* fs_unmount is called by the destroy callback when FUSE stops. */
     rc = fuse_main(fuse_argc, fuse_argv, ext4_fuse_ops(), &fs);
