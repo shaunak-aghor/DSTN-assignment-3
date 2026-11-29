@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]        # after a merge, check main itself
+  pull_request:             # every pull request, on every new commit
+  workflow_dispatch:        # "Run workflow" button in the Actions tab
+
+# A newer push to the same branch cancels the older run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# The workflow only needs to read the code.
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libfuse3-dev fuse3 e2fsprogs
+
+      - name: Show tool versions
+        run: |
+          gcc --version | head -1
+          make --version | head -1
+          pkg-config --modversion fuse3
+          mkfs.ext4 -V 2>&1 | head -1
+          ls -l /dev/fuse
+
+      - name: Build (debug, with sanitizers)
+        run: make
+
+      - name: Unit tests
+        run: make test
+
+      - name: Integration tests
+        run: make check
+
+      - name: Crash tests
+        run: make crash
+
+      - name: Upload logs and images if something failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: failure-logs
+          path: |
+            build/debug/**/*.log
+            tests/**/*.log
+            tests/images/*.img
+          if-no-files-found: ignore
+          retention-days: 7
