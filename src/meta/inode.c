@@ -28,6 +28,7 @@ static int inode_locate(struct fs *fs, uint32_t ino, uint32_t *block, uint32_t *
     uint32_t index = 0;
     uint32_t byte_offset = 0;
     uint32_t table_start = 0;
+    uint64_t block64 = 0;
 
     if (ino == 0u || ino > inodes_count) {
         LOG_ERR("inode: invalid inode number %u", ino);
@@ -44,7 +45,14 @@ static int inode_locate(struct fs *fs, uint32_t ino, uint32_t *block, uint32_t *
         return -EIO;
     }
 
-    *block = table_start + byte_offset / fs->block_size;
+    /* Computed in 64 bits; gdt_load checked that the table lies inside the file system. */
+    block64 = (uint64_t)table_start + byte_offset / fs->block_size;
+    if (block64 >= sb_blocks_count(&fs->sb)) {
+        LOG_ERR("inode: table block %llu of inode %u is outside the file system",
+                (unsigned long long)block64, ino);
+        return -EIO;
+    }
+    *block = (uint32_t)block64;
     *offset = byte_offset % fs->block_size;
     return 0;
 }

@@ -3,6 +3,8 @@
 #include "check.h"
 #include "fs.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -64,9 +66,41 @@ static void test_gdt_base_image(void)
     bdev_close(&fs.dev);
 }
 
+/* A descriptor that points outside the file system is refused (checksums off). */
+static void test_gdt_bad_location(void)
+{
+    char path[64];
+    char cmd[512];
+    struct fs fs;
+    int fd = -1;
+
+    strcpy(path, "/tmp/test_gdt_bad_XXXXXX");
+    fd = mkstemp(path);
+    CHECK(fd >= 0);
+    if (fd < 0) {
+        return;
+    }
+    close(fd);
+    snprintf(cmd, sizeof(cmd),
+             "cp tests/images/base.img %s && "
+             "debugfs -w -R 'feature -metadata_csum' %s >/dev/null 2>&1 && "
+             "debugfs -w -R 'set_bg 0 inode_table 4294967290' %s >/dev/null 2>&1",
+             path, path, path);
+    CHECK_EQ(system(cmd), 0);
+
+    memset(&fs, 0, sizeof(fs));
+    CHECK_EQ(bdev_open(&fs.dev, path, false), 0);
+    CHECK_EQ(sb_load(&fs), 0);
+    CHECK(!fs.has_csum);
+    CHECK_EQ(gdt_load(&fs), -EIO);
+    bdev_close(&fs.dev);
+    unlink(path);
+}
+
 int main(void)
 {
     RUN_TEST(test_group_has_super);
     RUN_TEST(test_gdt_base_image);
+    RUN_TEST(test_gdt_bad_location);
     TEST_SUMMARY();
 }
