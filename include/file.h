@@ -16,7 +16,8 @@
  * size: maximum number of bytes to read.
  * off:  starting byte offset in the file.
  *
- * Returns the number of bytes read (>= 0) or a negative errno on failure.
+ * Returns the number of bytes read (>= 0) or a negative errno on failure
+ * (-EFBIG if the range goes past logical block 2^32 - 1).
  */
 ssize_t file_read(struct fs *fs, uint32_t ino, void *buf, size_t size, uint64_t off);
 

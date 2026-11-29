@@ -16,6 +16,8 @@ ssize_t file_read(struct fs *fs, uint32_t ino, void *buf, size_t size, uint64_t 
     size_t done = 0;
     uint8_t *dst = (uint8_t *)buf;
     uint8_t *blk_buf = NULL;
+    uint64_t last_byte = 0;
+    uint64_t last_lblk = 0;
     int rc = 0;
 
     rc = inode_read(fs, ino, &inode);
@@ -38,6 +40,14 @@ ssize_t file_read(struct fs *fs, uint32_t ino, void *buf, size_t size, uint64_t 
         to_read = size;
     }
 
+    /* Logical block numbers are 32 bits (1.3); check the whole range before writing buf. */
+    last_byte = off + (uint64_t)to_read - 1u;
+    last_lblk = last_byte / (uint64_t)fs->block_size;
+    if (last_lblk > UINT32_MAX) {
+        LOG_ERR("file_read: range past the last logical block for ino=%u", ino);
+        return -EFBIG;
+    }
+
     blk_buf = malloc(fs->block_size);
     if (blk_buf == NULL) {
         return -ENOMEM;
@@ -52,11 +62,6 @@ ssize_t file_read(struct fs *fs, uint32_t ino, void *buf, size_t size, uint64_t 
         uint64_t pblk = 0;
         uint32_t ext_len = 0;
 
-        if (lblk64 > UINT32_MAX) {
-            LOG_ERR("file_read: logical block overflow for ino=%u", ino);
-            free(blk_buf);
-            return -EIO;
-        }
         lblk = (uint32_t)lblk64;
 
         if (chunk > to_read - done) {
