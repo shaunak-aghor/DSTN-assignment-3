@@ -26,6 +26,7 @@ int inode_read(struct fs *fs, uint32_t ino, struct ext4_inode *out)
     uint32_t block = 0;
     uint32_t offset_in_block = 0;
     uint8_t *blk_buf = NULL;
+    struct ext4_inode tmp;
     size_t copy_len = 0;
     int rc = 0;
 
@@ -59,18 +60,26 @@ int inode_read(struct fs *fs, uint32_t ino, struct ext4_inode *out)
         return rc;
     }
 
-    memset(out, 0, sizeof(*out));
-    copy_len = MIN((size_t)fs->inode_size, sizeof(*out));
-    memcpy(out, blk_buf + offset_in_block, copy_len);
+    copy_len = MIN((size_t)fs->inode_size, sizeof(tmp));
+    if ((size_t)offset_in_block + copy_len > (size_t)fs->block_size) {
+        LOG_ERR("inode: offset %u + size %zu exceeds block size %u",
+                offset_in_block, copy_len, fs->block_size);
+        free(blk_buf);
+        return -EIO;
+    }
+
+    memset(&tmp, 0, sizeof(tmp));
+    memcpy(&tmp, blk_buf + offset_in_block, copy_len);
     free(blk_buf);
 
     if (fs->has_csum) {
-        if (!csum_inode_verify(fs->fs_seed, ino, out)) {
+        if (!csum_inode_verify(fs->fs_seed, ino, &tmp)) {
             LOG_ERR("inode: checksum mismatch for inode %u", ino);
             return -EIO;
         }
     }
 
+    *out = tmp;
     return 0;
 }
 
