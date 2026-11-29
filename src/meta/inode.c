@@ -163,6 +163,18 @@ uint64_t inode_size(const struct ext4_inode *inode)
     return ((uint64_t)hi << 32) | (uint64_t)lo;
 }
 
+void inode_add_blocks(const struct fs *fs, struct ext4_inode *inode, int64_t count)
+{
+    uint64_t lo = le32(inode->i_blocks_lo);
+    uint64_t hi = le16(inode->l_i_blocks_high);
+    uint64_t sectors = (hi << 32) | lo;
+    int64_t per_block = (int64_t)(fs->block_size / 512u);
+
+    sectors = (uint64_t)((int64_t)sectors + count * per_block);
+    set_le32(&inode->i_blocks_lo, (uint32_t)(sectors & 0xFFFFFFFFu));
+    set_le16(&inode->l_i_blocks_high, (uint16_t)((sectors >> 32) & 0xFFFFu));
+}
+
 bool inode_is_dir(const struct ext4_inode *inode)
 {
     return (le16(inode->i_mode) & EXT4_S_IFMT) == EXT4_S_IFDIR;
