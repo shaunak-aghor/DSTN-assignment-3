@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Read-only mount (issue #21): build an image with debugfs, mount it, and compare
+# Read-only mount: build an image with debugfs, mount it, and compare
 # every name, inode number, size, mode, link count, file content and symlink target
 # with what debugfs reports for the same image.
 source "$(dirname "$0")/lib.sh"

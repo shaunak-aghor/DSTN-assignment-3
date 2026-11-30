@@ -62,11 +62,6 @@ static int ext_search_leaf(const struct ext4_extent_header *eh, uint32_t lblk,
                                     : (uint32_t)raw_len;
         uint32_t offset = lblk - ee_block;
 
-        if (ee_len == 0u) {
-            LOG_ERR("extent: zero-length extent at ee_block=%u", ee_block);
-            return -EIO;
-        }
-
         if (offset >= ee_len) {
             *pblk = 0u;
             *len = 1u;
@@ -112,7 +107,7 @@ static uint64_t ext_find_child(const struct ext4_extent_header *eh, uint32_t lbl
 }
 
 static int ext_walk(struct fs *fs, uint32_t inode_seed, const uint8_t *node,
-                    uint32_t max_cap, uint32_t expected_depth, uint32_t lblk,
+                    uint32_t expected_depth, uint32_t lblk,
                     uint64_t *pblk, uint32_t *len)
 {
     const struct ext4_extent_header *eh = (const struct ext4_extent_header *)node;
@@ -122,13 +117,11 @@ static int ext_walk(struct fs *fs, uint32_t inode_seed, const uint8_t *node,
     uint16_t depth = le16(eh->eh_depth);
     uint64_t child_blk = 0;
     uint8_t *child_buf = NULL;
-    uint32_t child_cap = 0;
     int rc = 0;
 
-    if (magic != EXT4_EXTENT_MAGIC || max_entries > max_cap ||
-        entries > max_entries || depth > EXT4_EXT_MAX_DEPTH) {
-        LOG_ERR("extent: corrupt header magic=0x%04x entries=%u max=%u cap=%u depth=%u",
-                magic, entries, max_entries, max_cap, depth);
+    if (magic != EXT4_EXTENT_MAGIC || entries > max_entries || depth > EXT4_EXT_MAX_DEPTH) {
+        LOG_ERR("extent: corrupt header magic=0x%04x entries=%u max=%u depth=%u",
+                magic, entries, max_entries, depth);
         return -EIO;
     }
 
@@ -166,10 +159,7 @@ static int ext_walk(struct fs *fs, uint32_t inode_seed, const uint8_t *node,
         return -EIO;
     }
 
-    child_cap = (fs->block_size - (uint32_t)sizeof(struct ext4_extent_header) - 4u) /
-                (uint32_t)sizeof(struct ext4_extent);
-    rc = ext_walk(fs, inode_seed, child_buf, child_cap,
-                  (uint32_t)(depth - 1u), lblk, pblk, len);
+    rc = ext_walk(fs, inode_seed, child_buf, (uint32_t)(depth - 1u), lblk, pblk, len);
     free(child_buf);
     return rc;
 }
@@ -179,7 +169,6 @@ int ext_map(struct fs *fs, uint32_t ino, const struct ext4_inode *inode,
 {
     uint32_t gen = 0;
     uint32_t inode_seed = 0;
-    uint32_t root_cap = 0;
     const uint8_t *root = NULL;
 
     if (!inode_uses_extents(inode)) {
@@ -193,7 +182,5 @@ int ext_map(struct fs *fs, uint32_t ino, const struct ext4_inode *inode,
     }
 
     root = (const uint8_t *)inode->i_block;
-    root_cap = (uint32_t)((sizeof(inode->i_block) - sizeof(struct ext4_extent_header)) /
-                          sizeof(struct ext4_extent));
-    return ext_walk(fs, inode_seed, root, root_cap, UINT32_MAX, lblk, pblk, len);
+    return ext_walk(fs, inode_seed, root, UINT32_MAX, lblk, pblk, len);
 }

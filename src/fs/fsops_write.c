@@ -1,8 +1,4 @@
-/*
- * POSIX operations that change the file system: create, mkdir, unlink, rmdir,
- * write and truncate. Each one is built from the lower layers (path, directory,
- * file, allocation). In milestone M3 each one becomes one journal transaction.
- */
+// POSIX operations that change the file system: create, mkdir, unlink, rmdir
 #include "fsops.h"
 #include "alloc.h"
 #include "byteorder.h"
@@ -21,11 +17,7 @@
 #include <sys/stat.h>
 #include <time.h>
 
-/*
- * End the transaction of one operation (presentation 2.3, "Our design: synchronous,
- * one operation per transaction"): commit on success, so the change is durable when
- * the operation returns; on failure drop it, so nothing of it reaches the disk.
- */
+// end the transction of one operation
 static int finish_tx(struct fs *fs, int rc)
 {
     if (rc < 0) {
@@ -35,10 +27,10 @@ static int finish_tx(struct fs *fs, int rc)
     return jnl_commit(fs);
 }
 
-/* A directory with this many links cannot get another subdirectory (1.4). */
+/* A directory with this many links cannot get another subdirectory. */
 #define MAX_LINKS 65000u
 
-/* A new inode owned by the caller, with an empty extent tree. */
+// A new inode owned by the caller, with an empty extent tree.
 static void init_new_inode(struct ext4_inode *inode, uint32_t mode, const struct fs_caller *who,
                            uint16_t links)
 {
@@ -81,7 +73,7 @@ static int create_op(struct fs *fs, const char *path, uint32_t mode,
         return -EEXIST;
     }
 
-    /* Inode in the parent's group (1.2), then the name in the parent (1.4). */
+    // Inode in the parent's group, then the name in the parent.
     rc = ialloc(fs, parent, false, &new_ino);
     if (rc < 0) {
         return rc;
@@ -145,7 +137,7 @@ static int mkdir_op(struct fs *fs, const char *path, uint32_t mode,
         return rc;
     }
 
-    /* The new ".." is one more link to the parent. */
+    // The new ".." is one more link to the parent.
     return add_links(fs, parent, 1);
 }
 
@@ -178,7 +170,7 @@ static int unlink_op(struct fs *fs, const char *path)
         return -EROFS;
     }
 
-    /* Remove the name, then drop one link; the last link frees the inode (1.4). */
+    /* Remove the name, then drop one link; the last link frees the inode. */
     rc = dir_remove(fs, parent, name, &removed);
     if (rc < 0) {
         return rc;
@@ -187,7 +179,7 @@ static int unlink_op(struct fs *fs, const char *path)
         return add_links(fs, ino, -1);
     }
 
-    /* Still open: keep the inode on the orphan list until the last close (2.5). */
+    // Still open: keep the inode on the orphan list until the last close.
     if (orphan_is_open(fs, ino)) {
         rc = add_links(fs, ino, -1);
         if (rc < 0) {
@@ -247,7 +239,7 @@ static int rmdir_op(struct fs *fs, const char *path)
         return rc;
     }
 
-    /* Its ".." no longer points to the parent. */
+    // Its ".." no longer points to the parent.
     return add_links(fs, parent, -1);
 }
 
@@ -328,7 +320,7 @@ int fs_rename(struct fs *fs, const char *old_path, const char *new_path, uint32_
     return finish_tx(fs, rc);
 }
 
-/* Read the inode named by path, without following a link in the last component. */
+// Read the inode named by path, without following a link in the last component.
 static int read_by_path(struct fs *fs, const char *path, uint32_t *ino,
                         struct ext4_inode *inode)
 {
@@ -344,12 +336,7 @@ static int read_by_path(struct fs *fs, const char *path, uint32_t *ino,
 #define EXT4_TIME_MIN (-2147483648ll)
 #define EXT4_TIME_MAX (17179869184ll - 2147483648ll - 1ll)
 
-/*
- * Store seconds and nanoseconds in a time field and its *_extra field: the low
- * 32 bits of the seconds go to the base (read back as signed), the rest as two
- * epoch bits, and the nanoseconds in bits 2..31 (ext4 documentation, "Inode
- * Timestamps"; the reverse of decode_seconds in fsops.c).
- */
+// Store seconds and nanoseconds in a time field and its *_extra field
 static void encode_time(uint32_t *base, uint32_t *extra, int64_t sec, long nsec)
 {
     int64_t low = 0;
@@ -371,7 +358,7 @@ static void encode_time(uint32_t *base, uint32_t *extra, int64_t sec, long nsec)
     set_le32(extra, extra_value);
 }
 
-/* True if t is UTIME_NOW, UTIME_OMIT, or has nanoseconds in 0..999999999. */
+// True if t is UTIME_NOW, UTIME_OMIT, or has nanoseconds in 0..999999999.
 static bool valid_nsec(const struct timespec *t)
 {
     if (t->tv_nsec == UTIME_NOW || t->tv_nsec == UTIME_OMIT) {
@@ -564,7 +551,7 @@ int fs_release(struct fs *fs, uint32_t ino)
         return rc;
     }
 
-    /* The last close of an unlinked file: take it off the orphan list and free it. */
+    // The last close of an unlinked file: take it off the orphan list and free it.
     rc = jnl_begin(fs);
     if (rc < 0) {
         return rc;

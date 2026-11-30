@@ -1,11 +1,4 @@
-/*
- * Changing directories: add and remove entries, create the first block of a new
- * directory, and test for emptiness (presentation 1.4).
- *
- * A directory block is a list of ext4_dir_entry_2 records; the rec_len values add
- * up to the usable size of the block. With metadata_csum the last 12 bytes are a
- * checksum tail, so the usable size is B - 12.
- */
+/* Changing directories: add and remove entires */
 #include "dir.h"
 #include "alloc.h"
 #include "bcache.h"
@@ -33,7 +26,7 @@ static uint32_t needed(uint32_t name_len)
     return size & ~3u;
 }
 
-/* Bytes of a block that hold entries (the checksum tail is not part of them). */
+/* Bytes of a block that hold entries (the cheksum tail is not part of them). */
 static uint32_t usable_size(const struct fs *fs)
 {
     if (fs->has_csum) {
@@ -137,11 +130,7 @@ uint8_t dir_file_type(uint16_t mode)
     return EXT4_FT_UNKNOWN;
 }
 
-/*
- * Steps 1 and 2 of the insert in one block: find an unused entry that is big enough,
- * or an entry with enough slack, and put the new entry there.
- * Returns 1 if the entry was placed, 0 if the block has no room, or -EIO.
- */
+/* steps 1 and 2 of the insert in one block */
 static int add_in_block(uint8_t *buf, uint32_t limit, const char *name, uint32_t ino,
                         uint8_t file_type)
 {
@@ -173,7 +162,7 @@ static int add_in_block(uint8_t *buf, uint32_t limit, const char *name, uint32_t
         }
         off += rec_len;
     }
-    /* The rec_len values must add up to exactly the usable size (1.4). */
+    /* The rec_len values must add up to exactly the usable size. */
     if (off != limit) {
         LOG_ERR("dir: records end at %u, not at %u", off, limit);
         return -EIO;
@@ -201,8 +190,7 @@ static int add_new_block(struct fs *fs, uint32_t dir_ino, struct ext4_inode *dir
         }
         goal = goal + 1u;
     }
-    /* Buffer first, then block, then its content, and only then the mapping: every
-     * failure before ext_insert can simply give the block back. */
+    /* buffer first, then block, then its content, and only then the mapping */
     buf = calloc(1, fs->block_size);
     if (buf == NULL) {
         return -ENOMEM;
@@ -329,10 +317,7 @@ int dir_add(struct fs *fs, uint32_t dir_ino, const char *name, uint32_t ino,
     return inode_write(fs, dir_ino, &dir);
 }
 
-/*
- * Find name in one block and remove it. Returns 1 and the inode number if found,
- * 0 if not in this block, or -EIO.
- */
+/* find name in one block and remove it */
 static int remove_in_block(uint8_t *buf, uint32_t limit, const char *name, uint32_t *ino)
 {
     size_t name_len = strlen(name);
@@ -370,7 +355,7 @@ static int remove_in_block(uint8_t *buf, uint32_t limit, const char *name, uint3
         have_prev = true;
         off += rec_len;
     }
-    /* The rec_len values must add up to exactly the usable size (1.4). */
+    /* The rec_len values must add up to exactly the usable size. */
     if (off != limit) {
         LOG_ERR("dir: records end at %u, not at %u", off, limit);
         return -EIO;
@@ -455,7 +440,7 @@ int dir_init(struct fs *fs, uint32_t dir_ino, struct ext4_inode *dir, uint32_t p
     uint8_t *buf = NULL;
     int rc = 0;
 
-    /* Buffer, block, content, then the mapping: a failure before ext_insert frees the block. */
+    /* buffer, block, content, then the mapping: a failure before ext_insert frees the block */
     buf = calloc(1, fs->block_size);
     if (buf == NULL) {
         return -ENOMEM;

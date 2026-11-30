@@ -18,7 +18,7 @@ static const char *show(const char *path)
     return path;
 }
 
-/* The mounted file system, passed to fuse_main as user data (see main.c). */
+// The mounted file system, passed to fuse_main as user data (see main.c).
 static struct fs *current_fs(void)
 {
     struct fuse_context *ctx = fuse_get_context();
@@ -40,11 +40,7 @@ static void *ext4_init(struct fuse_conn_info *conn, struct fuse_config *cfg)
     cfg->negative_timeout = 0;
     cfg->direct_io = 1;
 
-    /*
-     * hard_remove stays off: in the high-level API an unlinked open file has no path,
-     * and fstat on it fails with ESTALE inside libfuse. libfuse instead renames such
-     * a file to .fuse_hidden* and unlinks it at the last close (see docs/PLAN.md).
-     */
+    // hard_remove stays off: in the high-level API an unlinked open file has no path
 
     return ctx->private_data;
 }
@@ -63,7 +59,7 @@ static int ext4_getattr(const char *path, struct stat *st, struct fuse_file_info
 
     LOG_DEBUG("getattr path=%s", show(path));
     if (fi != NULL) {
-        /* fstat on an open file: use its inode (the name may be gone already). */
+        /* fstat on an open file: use its inode (the name may be gone allready). */
         rc = fs_stat_ino(current_fs(), (uint32_t)fi->fh, st);
     } else {
         rc = fs_getattr(current_fs(), path, st);
@@ -72,7 +68,7 @@ static int ext4_getattr(const char *path, struct stat *st, struct fuse_file_info
     return rc;
 }
 
-/* Convert an ext4 directory entry type (EXT4_FT_*) to the S_IF* type bits. */
+// Convert an ext4 directry entry type (EXT4_FT_*) to the S_IF* type bits.
 static mode_t file_type_to_mode(uint8_t file_type)
 {
     if (file_type == EXT4_FT_REG_FILE) {
@@ -143,7 +139,7 @@ static int ext4_readdir(const char *path, void *buf, fuse_fill_dir_t filler, off
 
     ctx.buf = buf;
     ctx.filler = filler;
-    /* opendir stored the directory's inode in the handle (path may be NULL). */
+    // opendir stored the directory's inode in the handle (path may be NULL).
     rc = fs_readdir_ino(current_fs(), (uint32_t)fi->fh, fill_one_entry, &ctx);
 
     LOG_DEBUG("readdir path=%s -> %d", show(path), rc);
@@ -162,7 +158,7 @@ static int ext4_open(const char *path, struct fuse_file_info *fi)
         fi->fh = ino;
     }
 
-    /* libfuse 3 passes O_TRUNC to open ("atomic O_TRUNC"), so empty the file here. */
+    // libfuse 3 passes O_TRUNC to open ("atomic O_TRUNC"), so empty the file here.
     if (rc == 0 && (fi->flags & O_TRUNC) != 0 && (fi->flags & O_ACCMODE) != O_RDONLY) {
         rc = fs_truncate(current_fs(), ino, 0);
     }
@@ -206,7 +202,7 @@ static int ext4_statfs(const char *path, struct statvfs *st)
     return rc;
 }
 
-/* The uid and gid of the process that made the request. */
+// The uid and gid of the process that made the request.
 static struct fs_caller current_caller(void)
 {
     struct fuse_context *ctx = fuse_get_context();
@@ -348,7 +344,7 @@ static int ext4_chown(const char *path, uid_t uid, gid_t gid, struct fuse_file_i
     (void)fi;
     LOG_DEBUG("chown path=%s uid=%d gid=%d", show(path), (int)uid, (int)gid);
     if (path == NULL) {
-        /* Changing an unlinked open file by its handle is not supported. */
+        // Changing an unlinked open file by its handle is not supported.
         rc = -ESTALE;
     } else {
         rc = fs_chown(current_fs(), path, (uint32_t)uid, (uint32_t)gid);

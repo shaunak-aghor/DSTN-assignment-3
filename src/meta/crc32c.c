@@ -1,9 +1,6 @@
 #include "crc32c.h"
 
-/*
- * Precomputed lookup table for CRC32C (Castagnoli) with reflected
- * polynomial 0x82F63B78.
- */
+/* Precomputed lookup table for CRC32C (Castagnoli) with reflected polynomial 0x82F63B78 */
 static const uint32_t crc32c_table[256] = {
     0x00000000u, 0xF26B8303u, 0xE13B70F7u, 0x1350F3F4u,
     0xC79A971Fu, 0x35F1141Cu, 0x26A1E7E8u, 0xD4CA64EBu,

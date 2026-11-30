@@ -16,11 +16,7 @@ struct run {
     uint32_t len;
 };
 
-/*
- * Scan bits from..count-1 of a block bitmap for a run of want free bits.
- * Returns true and the run in *found when a full-length run exists.
- * Otherwise returns false; *longest is updated if a longer partial run was seen.
- */
+/* scan bits from..count-1 of a block bitmap for a run of want free bits */
 static bool find_run(const struct fs *fs, const uint8_t *bitmap, uint32_t group, uint32_t from,
                      uint32_t count, uint32_t want, struct run *found, struct run *longest)
 {
@@ -30,7 +26,7 @@ static bool find_run(const struct fs *fs, const uint8_t *bitmap, uint32_t group,
     uint32_t run_len = 0;
 
     for (bit = from; bit < count; bit++) {
-        /* A block freed since the last checkpoint is not reused yet (quarantine, 2.3). */
+        /* A block freed since the last checkpoint is not reused yet. */
         if (bmp_test(bitmap, bit) || jnl_is_quarantined(fs, group_start + bit)) {
             run_len = 0;
             continue;
@@ -55,7 +51,7 @@ static bool find_run(const struct fs *fs, const uint8_t *bitmap, uint32_t group,
     return false;
 }
 
-/* Subtract (or add, for a negative n) n blocks from the superblock free count. */
+/* Subtract (or add, for a negative n) n blocks from the superblcok free count. */
 static void sb_sub_free_blocks(struct fs *fs, int64_t n)
 {
     uint64_t value = sb_free_blocks_count(&fs->sb);
@@ -64,12 +60,10 @@ static void sb_sub_free_blocks(struct fs *fs, int64_t n)
     sb_set_free_blocks_count(&fs->sb, value);
 }
 
-/* Mark the run as used in its bitmap and update the counts in all three places (1.2). */
+/* Mark the run as used in its bitmap and update the counts in all three places. */
 static int take_run(struct fs *fs, const struct run *r, uint8_t *bitmap)
 {
     struct ext4_group_desc *gd = &fs->gd[r->group];
-    struct ext4_group_desc saved_gd;
-    struct ext4_super_block saved_sb;
     uint32_t free_in_group = le16(gd->bg_free_blocks_count_lo);
     uint32_t i = 0;
     int rc = 0;
@@ -82,23 +76,14 @@ static int take_run(struct fs *fs, const struct run *r, uint8_t *bitmap)
         bmp_set(bitmap, r->bit + i);
     }
 
-    /* Keep the old descriptor and superblock, so a failed write leaves them as they were. */
-    saved_gd = *gd;
-    saved_sb = fs->sb;
     set_le16(&gd->bg_free_blocks_count_lo, (uint16_t)(free_in_group - r->len));
     rc = bmp_store_block(fs, r->group, bitmap);
     if (rc < 0) {
-        *gd = saved_gd;
         return rc;
     }
 
     sb_sub_free_blocks(fs, (int64_t)r->len);
-    rc = sb_write(fs);
-    if (rc < 0) {
-        *gd = saved_gd;
-        fs->sb = saved_sb;
-    }
-    return rc;
+    return sb_write(fs);
 }
 
 /* One search of the bitmaps (steps 1 to 3 of balloc). */
@@ -136,10 +121,7 @@ static int balloc_once(struct fs *fs, uint64_t goal, uint32_t want, uint64_t *st
         return -ENOMEM;
     }
 
-    /*
-     * Steps 1 and 2: the goal group from the goal onwards (a run at exactly the goal is
-     * found first), then the following groups, then the start of the goal group.
-     */
+    /* steps 1 and 2: the goal group from the goal onwards (a run at exactly the goal */
     for (tries = 0; tries <= fs->n_groups && !have_full; tries++) {
         uint32_t g = (goal_group + tries) % fs->n_groups;
         uint32_t from = 0;
@@ -186,10 +168,7 @@ int balloc(struct fs *fs, uint64_t goal, uint32_t want, uint64_t *start, uint32_
 {
     int rc = balloc_once(fs, goal, want, start, got);
 
-    /*
-     * Blocks freed by committed transactions wait in quarantine until a checkpoint
-     * (2.3), so a full disk may only look full: checkpoint once and search again.
-     */
+    /* blocks freed by committed transactions wait in quarantine until a checkpoint */
     if (rc == -ENOSPC && jnl_has_committed_quarantine(fs)) {
         LOG_INFO("balloc: no free block outside the quarantine; checkpointing");
         rc = jnl_checkpoint(fs);
@@ -206,8 +185,6 @@ static int free_in_group(struct fs *fs, uint32_t g, uint32_t bit, uint32_t len,
                          uint8_t *bitmap)
 {
     struct ext4_group_desc *gd = &fs->gd[g];
-    struct ext4_group_desc saved_gd;
-    struct ext4_super_block saved_sb;
     uint32_t free_in_group = le16(gd->bg_free_blocks_count_lo);
     uint32_t i = 0;
     int rc = 0;
@@ -226,24 +203,18 @@ static int free_in_group(struct fs *fs, uint32_t g, uint32_t bit, uint32_t len,
         bmp_clear(bitmap, bit + i);
     }
 
-    saved_gd = *gd;
-    saved_sb = fs->sb;
     set_le16(&gd->bg_free_blocks_count_lo, (uint16_t)(free_in_group + len));
     rc = bmp_store_block(fs, g, bitmap);
     if (rc < 0) {
-        *gd = saved_gd;
         return rc;
     }
 
     sb_sub_free_blocks(fs, -(int64_t)len);
     rc = sb_write(fs);
     if (rc < 0) {
-        *gd = saved_gd;
-        fs->sb = saved_sb;
         return rc;
     }
 
-    /* An old log copy of these blocks may still exist until the checkpoint. */
     return jnl_quarantine_add(fs, group_first_block(fs, g) + bit, len);
 }
 

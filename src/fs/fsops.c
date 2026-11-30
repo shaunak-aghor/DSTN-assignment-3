@@ -12,10 +12,7 @@
 #include <string.h>
 #include <sys/sysmacros.h>
 
-/*
- * The *_extra time fields exist only if i_extra_isize (bytes after offset 128)
- * reaches past them: ctime_extra ends at 8, mtime_extra at 12, atime_extra at 16.
- */
+/* the *_extra time fields exist only if i_extra_isize (bytes after offest 128) reaches */
 #define EXTRA_ISIZE_CTIME 8u
 #define EXTRA_ISIZE_MTIME 12u
 #define EXTRA_ISIZE_ATIME 16u
@@ -28,11 +25,7 @@ static long extra_to_nsec(uint32_t extra)
     return (long)nsec;
 }
 
-/*
- * Seconds of an ext4 timestamp: the 32-bit base is signed (dates before 1970), and
- * bits 0..1 of the *_extra field add multiples of 2^32 seconds (ext4 documentation,
- * "Inode Timestamps").
- */
+/* seconds of an ext4 timestamp */
 static time_t decode_seconds(uint32_t base, uint32_t extra, bool has_extra)
 {
     int64_t seconds = (int64_t)(int32_t)base;
@@ -45,10 +38,7 @@ static time_t decode_seconds(uint32_t base, uint32_t extra, bool has_extra)
     return (time_t)seconds;
 }
 
-/*
- * Device number of a character or block device inode. The old encoding is in
- * i_block[0] (8-bit major and minor); the new one in i_block[1] (Linux new_encode_dev).
- */
+/* Device number of a character or block device inode */
 static dev_t decode_device(const struct ext4_inode *inode)
 {
     uint32_t old_dev = le32(inode->i_block[0]);
@@ -104,7 +94,7 @@ int fs_stat_ino(struct fs *fs, uint32_t ino, struct stat *st)
         st->st_rdev = decode_device(&inode);
     }
 
-    /* i_blocks counts 512-byte units (1.1). */
+    /* i_blocks counts 512-byte units. */
     blocks_lo = le32(inode.i_blocks_lo);
     blocks_hi = le16(inode.l_i_blocks_high);
     st->st_blocks = (blkcnt_t)(blocks_lo | (blocks_hi << 32));
@@ -178,7 +168,7 @@ int fs_readdir_ino(struct fs *fs, uint32_t ino, fs_fill_dir_cb fill, void *arg)
         return rc;
     }
 
-    /* A positive value means the callback stopped early (buffer full); that is not an error. */
+    /* a positive value means the callback stopped early (buffer full); that is not an error */
     return 0;
 }
 

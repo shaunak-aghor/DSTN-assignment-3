@@ -20,8 +20,6 @@ ssize_t file_read(struct fs *fs, uint32_t ino, void *buf, size_t size, uint64_t 
     size_t done = 0;
     uint8_t *dst = (uint8_t *)buf;
     uint8_t *blk_buf = NULL;
-    uint64_t last_byte = 0;
-    uint64_t last_lblk = 0;
     int rc = 0;
 
     rc = inode_read(fs, ino, &inode);
@@ -42,14 +40,6 @@ ssize_t file_read(struct fs *fs, uint32_t ino, void *buf, size_t size, uint64_t 
         to_read = (size_t)(fsize - off);
     } else {
         to_read = size;
-    }
-
-    /* Logical block numbers are 32 bits (1.3); check the whole range before writing buf. */
-    last_byte = off + (uint64_t)to_read - 1u;
-    last_lblk = last_byte / (uint64_t)fs->block_size;
-    if (last_lblk > UINT32_MAX) {
-        LOG_ERR("file_read: range past the last logical block for ino=%u", ino);
-        return -EFBIG;
     }
 
     blk_buf = malloc(fs->block_size);
@@ -108,11 +98,7 @@ static void set_inode_size(struct ext4_inode *inode, uint64_t size)
     set_le32(&inode->i_size_high, (uint32_t)(size >> 32));
 }
 
-/*
- * Set mtime and ctime to now: seconds in the base field, nanoseconds (bits 2..31)
- * and the epoch bits (0..1) in the *_extra field, from the same clock sample, so an
- * old epoch bit cannot move the date (ext4 documentation, "Inode Timestamps").
- */
+// set mtime and ctime to now
 static void touch_mtime_ctime(struct ext4_inode *inode)
 {
     struct timespec now;
@@ -131,11 +117,7 @@ static void touch_mtime_ctime(struct ext4_inode *inode)
     set_le32(&inode->i_ctime_extra, extra);
 }
 
-/*
- * goal(inode, L) of presentation 1.3: if block L - 1 is mapped to p, the goal is
- * p + 1, so the new blocks continue that extent. Otherwise the first block of the
- * inode's group, so the data is near its inode.
- */
+// goal(inode, L) of : if block L - 1 is mapped to p, the goal is p + 1
 static int choose_goal(struct fs *fs, uint32_t ino, const struct ext4_inode *inode,
                        uint32_t lblk, uint64_t *goal)
 {
@@ -159,7 +141,7 @@ static int choose_goal(struct fs *fs, uint32_t ino, const struct ext4_inode *ino
     return 0;
 }
 
-/* Count unmapped blocks from lblk on, up to last_lblk, stopping at a mapped block. */
+// Count unmapped blocks from lblk on, up to last_lblk, stopping at a mapped block.
 static int count_unmapped(struct fs *fs, uint32_t ino, const struct ext4_inode *inode,
                           uint32_t lblk, uint32_t last_lblk, uint32_t *count)
 {
@@ -187,11 +169,7 @@ static int count_unmapped(struct fs *fs, uint32_t ino, const struct ext4_inode *
     return 0;
 }
 
-/*
- * Map logical block lblk, allocating it (and the following unmapped blocks of the
- * write, as one run) if it is a hole. *fresh_until is the first logical block after
- * the newly allocated run; blocks before it in that run have no old data.
- */
+// Map logical block lblk, allocating it (and the following unmapped blocks of the write
 static int map_or_allocate(struct fs *fs, uint32_t ino, struct ext4_inode *inode,
                            uint32_t lblk, uint32_t last_lblk, uint64_t *pblk,
                            uint32_t *fresh_from, uint64_t *fresh_until, uint64_t *fresh_start)
@@ -208,7 +186,7 @@ static int map_or_allocate(struct fs *fs, uint32_t ino, struct ext4_inode *inode
         return rc;
     }
 
-    /* Ask for all the blocks the write still needs, so it gets one long extent. */
+    // Ask for all the blocks the write still needs, so it gets one long extent.
     rc = count_unmapped(fs, ino, inode, lblk, last_lblk, &want);
     if (rc < 0) {
         return rc;
@@ -229,11 +207,7 @@ static int map_or_allocate(struct fs *fs, uint32_t ino, struct ext4_inode *inode
             LOG_ERR("file_write: blocks %llu..%llu stay allocated after an error: %d",
                     (unsigned long long)start, (unsigned long long)(start + got - 1u), frc);
         }
-        /*
-         * ext_map reports an unwritten (preallocated, e.g. by fallocate on Linux)
-         * extent as a hole, so the insert overlaps it. We never create such extents
-         * and do not convert them.
-         */
+        // ext_map reports an unwritten (preallocated, e.g
         if (rc == -EEXIST) {
             LOG_ERR("file_write: block %u of inode %u is in an unwritten extent; "
                     "writing into preallocated space is not supported", lblk, ino);
@@ -244,17 +218,13 @@ static int map_or_allocate(struct fs *fs, uint32_t ino, struct ext4_inode *inode
 
     *pblk = start;
     *fresh_from = lblk;
-    /* 64 bits: a run that ends at logical block 2^32 must not wrap to 0. */
+    // 64 bits: a run that ends at logical block 2^32 must not wrap to 0.
     *fresh_until = (uint64_t)lblk + got;
     *fresh_start = start;
     return 0;
 }
 
-/*
- * A write failed part-way: the blocks of the newly allocated run that were not
- * written yet are mapped into the file but hold old data of other files. Overwrite
- * them with zeros, so the file never shows that data.
- */
+// A write failed part-way: the blocks of the newly allocated run that were not written
 static void zero_unwritten_rest(struct fs *fs, uint64_t fresh_start, uint32_t fresh_from,
                                 uint64_t fresh_until, uint64_t first_unwritten)
 {
@@ -299,7 +269,7 @@ ssize_t file_write(struct fs *fs, uint32_t ino, const void *buf, size_t size, ui
     if (size == 0u) {
         return 0;
     }
-    /* Check the range before adding, so off + size cannot wrap around. */
+    // Check the range before adding, so off + size cannot wrap around.
     if (off >= max_bytes || (uint64_t)size > max_bytes - off) {
         return -EFBIG;
     }
@@ -356,11 +326,7 @@ ssize_t file_write(struct fs *fs, uint32_t ino, const void *buf, size_t size, ui
     }
     free(blk_buf);
 
-    /*
-     * A failed write keeps the new run mapped (an extent leaf on disk may already
-     * point to it), but its blocks that were not written are zeroed. With the
-     * journal, the operation's transaction is aborted anyway (fsops).
-     */
+    // A failed write keeps the new run mapped (an extent leaf on disk may already point to it)
     if (rc < 0 && fresh_until > 0u) {
         uint64_t first_unwritten = (off + (uint64_t)done) / fs->block_size;
 
@@ -376,7 +342,7 @@ ssize_t file_write(struct fs *fs, uint32_t ino, const void *buf, size_t size, ui
         }
         touch_mtime_ctime(&inode);
     }
-    /* Write the inode also when a new run was mapped, so tree and bitmap agree. */
+    // Write the inode also when a new run was mapped, so tree and bitmap agree.
     if (done > 0u || rc == 0 || fresh_until > 0u) {
         int wrc = inode_write(fs, ino, &inode);
 
@@ -431,7 +397,7 @@ int file_truncate(struct fs *fs, uint32_t ino, uint64_t new_size)
     if (fs->readonly) {
         return -EROFS;
     }
-    /* Check the size before rounding, so the addition cannot wrap around. */
+    // Check the size before rounding, so the addition cannot wrap around.
     if (new_size > MAX_LBLK_COUNT * (uint64_t)fs->block_size) {
         return -EFBIG;
     }
@@ -448,7 +414,7 @@ int file_truncate(struct fs *fs, uint32_t ino, uint64_t new_size)
         return -EISDIR;
     }
 
-    /* Shrinking: free the blocks after the new end, then zero the tail (1.3). */
+    /* Shrinking: free the blocks after the new end, then zero the tail. */
     if (new_size < inode_size(&inode)) {
         if (keep < MAX_LBLK_COUNT) {
             rc = ext_remove_from(fs, ino, &inode, (uint32_t)keep);

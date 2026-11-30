@@ -21,18 +21,11 @@ static int bdev_transfer_bytes(struct blockdev *dev, uint64_t off, size_t len,
     if (write && !dev->writable) {
         return -EROFS;
     }
-    if (off > (uint64_t)INT64_MAX || (uint64_t)len > (uint64_t)INT64_MAX - off) {
-        return -EOVERFLOW;
-    }
 
     while (done < len) {
         size_t request = len - done;
         off_t current_off = (off_t)(off + (uint64_t)done);
         ssize_t transferred = 0;
-
-        if (request > (size_t)SSIZE_MAX) {
-            request = (size_t)SSIZE_MAX;
-        }
 
         if (write) {
             const uint8_t *source = (const uint8_t *)write_buf;
@@ -89,23 +82,13 @@ int bdev_read_bytes(struct blockdev *dev, uint64_t off, size_t len, void *buf)
 
 int bdev_read(struct blockdev *dev, uint64_t blk, void *buf)
 {
-    uint64_t off = 0;
-
-    if (blk > (uint64_t)INT64_MAX / BDEV_BLOCK_SIZE) {
-        return -EOVERFLOW;
-    }
-    off = blk * BDEV_BLOCK_SIZE;
+    uint64_t off = blk * BDEV_BLOCK_SIZE;
     return bdev_read_bytes(dev, off, BDEV_BLOCK_SIZE, buf);
 }
 
 int bdev_write(struct blockdev *dev, uint64_t blk, const void *buf)
 {
-    uint64_t off = 0;
-
-    if (blk > (uint64_t)INT64_MAX / BDEV_BLOCK_SIZE) {
-        return -EOVERFLOW;
-    }
-    off = blk * BDEV_BLOCK_SIZE;
+    uint64_t off = blk * BDEV_BLOCK_SIZE;
     return bdev_transfer_bytes(dev, off, BDEV_BLOCK_SIZE, NULL, buf, true);
 }
 

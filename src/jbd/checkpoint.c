@@ -1,7 +1,4 @@
-/*
- * Checkpoint and quarantine (presentation 2.4, and 2.3 "A hazard: replaying an
- * old copy over a reused block").
- */
+/* Checkpoint and quarantine to avoid replaying an old copy over a reused block. */
 #include "journal.h"
 #include "blockdev.h"
 #include "byteorder.h"
@@ -12,11 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/*
- * Empty the quarantine except for the ranges freed by a transaction that is still
- * open (a checkpoint for space during jnl_commit, or for balloc): that transaction's
- * copies are not home yet, so its freed blocks must still not be reused.
- */
+/* Empty the quarantine except for the ranges freed by a transction that is still open */
 static void keep_open_tx_quarantine(struct journal *j)
 {
     uint32_t keep = 0;
@@ -59,7 +52,7 @@ int jnl_checkpoint(struct fs *fs)
         return rc;
     }
 
-    /* 2. The log is empty: s_start = 0, s_sequence = next transaction; then flush. */
+    /* 2. The log is empty: s_start = 0, s_sequence = next transction; then flush. */
     set_be32(&j->jsb.s_start, 0u);
     set_be32(&j->jsb.s_sequence, j->next_tid);
     j->jsb.s_checksum = 0;

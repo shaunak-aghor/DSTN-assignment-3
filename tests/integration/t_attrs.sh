@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# chmod, chown, utimens and statfs through the mount (issue #33); compared with
+# chmod, chown, utimens and statfs through the mount; compared with
 # debugfs and dumpe2fs after unmounting.
 source "$(dirname "$0")/lib.sh"
 

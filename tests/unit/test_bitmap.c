@@ -170,7 +170,7 @@ static void test_load_matches_debugfs(void)
     for (g = 0; g < fs.n_groups; g++) {
         compare_group_with_debugfs(&fs, img, g);
 
-        /* The number of 0 bits equals the free counts of the descriptor (1.2). */
+        /* The number of 0 bits equals the free counts of the descriptor. */
         CHECK_EQ(bmp_load_block(&fs, g, buf), 0);
         CHECK_EQ_U32(count_free(buf, group_block_count(&fs, g)),
                      le16(fs.gd[g].bg_free_blocks_count_lo));

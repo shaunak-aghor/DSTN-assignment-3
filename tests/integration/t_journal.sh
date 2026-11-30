@@ -24,7 +24,7 @@ crash_daemon
 
 dump=$(debugfs -R logdump "$img" 2>/dev/null)
 commits=$(echo "$dump" | grep -c "type 2 (commit block)")
-# mkdir, create, write and symlink: one transaction each (2.3).
+# mkdir, create, write and symlink: one transaction each.
 [ "$commits" -eq 4 ] || fail "expected 4 committed transactions, logdump shows $commits"
 echo "$dump" | grep -q "No magic number" || fail "logdump did not find the end of the log"
 [ -z "$(debugfs_ino "$img" /docs)" ] || fail "home blocks changed before the checkpoint"

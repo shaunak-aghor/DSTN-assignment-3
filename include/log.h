@@ -5,18 +5,10 @@
 #define LOG_MODULE __FILE__
 #endif
 
-/*
- * Initialize logging from the EXT4FUSE_LOG environment variable.
- * Unset or 0 disables all output, 1 enables ERR/WARN/INFO, 2 enables DEBUG.
- */
+// Initialize logging from the EXT4FUSE_LOG environment variable
 void log_init(void);
 
-/*
- * Write a formatted log message to stderr if level <= configured log level.
- * level is 1 for ERR/WARN/INFO or 2 for DEBUG; tag is the level label;
- * module is the source file or module name; line is the source line number;
- * fmt and following arguments form a printf-style message.
- */
+// write a formatted log message to stderr if level <= configured log level
 void log_write(int level, const char *tag, const char *module, int line, const char *fmt, ...)
     __attribute__((format(printf, 5, 6)));
 

@@ -1,12 +1,11 @@
 # ext4 in user space (DSTN Assignment 3)
 
-An ext4 file system implemented in user space with FUSE, following the design in the project
-presentation: on-disk layout, allocation, extents, directories, CRC32C checksums, metadata backups,
+An ext4 file system implemented in user space with FUSE: on-disk layout,
+allocation, extents, directories, CRC32C checksums, metadata backups,
 JBD2 journaling, checkpointing and crash recovery.
 
 - `docs/fuse-book/`: how FUSE works, how we mount and debug the file system
 - `docs/PLAN.md`: repository layout and milestones
-- `AGENTS.md`: coding rules
 
 ## Requirements
 

@@ -107,7 +107,7 @@ static int sb_validate_geometry(const struct ext4_super_block *sb, uint32_t *out
         return -EINVAL;
     }
 
-    /* struct ext4_inode and its checksum cover exactly 256 bytes (1.1). */
+    /* struct ext4_inode and its cheksum cover exactly 256 bytes. */
     if (isz != (uint32_t)sizeof(struct ext4_inode)) {
         LOG_ERR("superblock: inode size %u is not supported (only %zu)",
                 isz, sizeof(struct ext4_inode));
@@ -120,7 +120,6 @@ static int sb_validate_geometry(const struct ext4_super_block *sb, uint32_t *out
         LOG_ERR("superblock: s_first_data_block must be >= 1 for 1024-byte blocks");
         return -EINVAL;
     }
-    /* Without the 64bit feature block numbers are 32 bits (Feature set: ^64bit). */
     if (blocks_count > UINT32_MAX) {
         LOG_ERR("superblock: %llu blocks need 64-bit block numbers",
                 (unsigned long long)blocks_count);
@@ -132,16 +131,8 @@ static int sb_validate_geometry(const struct ext4_super_block *sb, uint32_t *out
         return -EINVAL;
     }
 
-    /* Number of groups, rounded up; computed in 64 bits so it cannot overflow. */
     data_blocks = blocks_count - (uint64_t)first_data;
-    n_groups = data_blocks / (uint64_t)bpg;
-    if (data_blocks % (uint64_t)bpg != 0u) {
-        n_groups = n_groups + 1u;
-    }
-    if (n_groups > UINT32_MAX) {
-        LOG_ERR("superblock: too many groups (%llu)", (unsigned long long)n_groups);
-        return -EINVAL;
-    }
+    n_groups = (data_blocks + (uint64_t)bpg - 1u) / (uint64_t)bpg;
 
     *out_block_size = block_size;
     *out_inode_size = isz;
@@ -186,11 +177,7 @@ static int sb_load_copy(struct fs *fs, const struct ext4_super_block *copy)
         readonly = true;
     }
 
-    /*
-     * Writing assumes the sparse_super backup layout (groups 0, 1 and powers of
-     * 3, 5, 7; presentation 2.1). Without it, or with sparse_super2, other groups
-     * hold backups, so such an image is only read.
-     */
+    /* writing assumes the sparse_super backup layout (groups 0, 1 and powers of 3, 5, 7; ) */
     if ((ro_compat & EXT4_FEATURE_RO_COMPAT_SPARSE_SUPER) == 0u ||
         (le32(sb.s_feature_compat) & EXT4_FEATURE_COMPAT_SPARSE_SUPER2) != 0u) {
         LOG_WARN("superblock: backup layout is not sparse_super, mounting read-only");
@@ -358,11 +345,7 @@ static bool block_all_zero(const uint8_t *block, uint32_t size)
     return true;
 }
 
-/*
- * Read one bitmap as it is on disk. A backup descriptor has the flags of mkfs, so
- * a written bitmap is used as it is and its UNINIT flag is cleared; an all-zero one
- * with UNINIT set was never initialized and is built by bmp_load_*.
- */
+/* read one bitmap as it is on disk */
 static int read_bitmap_raw(struct fs *fs, uint32_t g, bool inodes, uint8_t *bitmap)
 {
     struct ext4_group_desc *gd = &fs->gd[g];
@@ -389,10 +372,7 @@ static int read_bitmap_raw(struct fs *fs, uint32_t g, bool inodes, uint8_t *bitm
     return 0;
 }
 
-/*
- * The descriptors came from a backup (written by mkfs, so old): rebuild every
- * group's flags, directory count, unused inodes and bitmap checksums from the disk.
- */
+/* The descriptors came from a backup (written by mkfs, so old) */
 static int rebuild_groups_from_disk(struct fs *fs)
 {
     uint32_t inodes_per_group = le32(fs->sb.s_inodes_per_group);
@@ -546,11 +526,7 @@ int sb_restore_from_backup(struct fs *fs)
                     continue;
                 }
 
-                /*
-                 * The primary descriptors are newer than any backup (only mkfs,
-                 * resize2fs and e2fsck write backups), so they are used when their
-                 * checksums are right; otherwise the backup, rebuilt from the disk.
-                 */
+                /* the primary descriptors are newer than any backup (only mkfs */
                 rc = gdt_load(&candidate_fs);
                 if (rc < 0) {
                     LOG_WARN("superblock restore: primary descriptors are damaged; "

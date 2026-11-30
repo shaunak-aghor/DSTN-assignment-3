@@ -248,7 +248,7 @@ static void test_fs_mount_refuses(void)
 
     CHECK(fs_mount(&fs, "/tmp/does/not/exist.img", true) < 0);
 
-    /* An image whose journal needs recovery cannot be mounted read-only (2.5). */
+    /* An image whose journal needs recovery cannot be mounted read-only. */
     CHECK_EQ(build_image(), 0);
     fd = open(img_path, O_RDWR);
     CHECK(fd >= 0);

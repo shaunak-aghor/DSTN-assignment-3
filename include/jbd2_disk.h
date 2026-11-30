@@ -3,11 +3,7 @@
 
 #include <stdint.h>
 
-/*
- * On-disk structures and constants for the JBD2 journal (presentation, 2.3).
- * All integer fields in this file are stored on disk in big-endian byte order
- * and must be accessed using be16/be32/be64 and set_be* from byteorder.h.
- */
+/* on-disk structures and constants for the JBD2 journal */
 
 #define JBD2_MAGIC_NUMBER 0xC03B3998u
 
@@ -24,7 +20,7 @@
 #define JBD2_FLAG_DELETED   0x4u
 #define JBD2_FLAG_LAST_TAG  0x8u
 
-/* Compatible feature flags (s_feature_compat): the old, v1 commit-block checksum. */
+/* Compatible feature flags (s_feature_compat): the old, v1 commit-block cheksum. */
 #define JBD2_FEATURE_COMPAT_CHECKSUM 0x00000001u
 
 /* Incompatible feature flags (s_feature_incompat) */
@@ -33,7 +29,7 @@
 #define JBD2_FEATURE_INCOMPAT_CSUM_V2 0x00000008u
 #define JBD2_FEATURE_INCOMPAT_CSUM_V3 0x00000010u
 
-/* Checksum algorithm identifiers (s_checksum_type / h_chksum_type) */
+/* Checksum algorithm identifiers (s_cheksum_type / h_chksum_type) */
 #define JBD2_CRC32C_CHKSUM 4u
 
 /* Standard 12-byte header at the start of every journal metadata block. */
@@ -83,7 +79,7 @@ typedef struct journal_block_tag3_s {
 
 _Static_assert(sizeof(journal_block_tag3_t) == 16, "journal_block_tag3_t must be 16 bytes");
 
-/* 4-byte checksum tail at the end of descriptor and revoke blocks. */
+/* 4-byte checksum tail at the end of descirptor and revoke blocks. */
 typedef struct jbd2_journal_block_tail_s {
     uint32_t t_checksum;
 } jbd2_journal_block_tail_t;
@@ -105,10 +101,7 @@ struct commit_header {
 
 _Static_assert(sizeof(struct commit_header) == 64, "commit_header must be 64 bytes");
 
-/*
- * Revoke block header (16 bytes), followed by big-endian block numbers:
- * 64-bit when JBD2_FEATURE_INCOMPAT_64BIT is set, or 32-bit when clear.
- */
+/* revoke block header (16 bytes), followed by big-endian block numbers */
 typedef struct jbd2_journal_revoke_header_s {
     journal_header_t r_header;
     uint32_t r_count;

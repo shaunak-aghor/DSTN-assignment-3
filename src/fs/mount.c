@@ -50,11 +50,7 @@ static int mount_restore_super(struct fs *fs, const char *image_path, bool reado
     return 0;
 }
 
-/*
- * Build the journal block map (jmap: journal block j -> disk block, the extent map of
- * inode 8; presentation 2.3, "Where the journal is: inode 8").
- * Returns 0 and sets *map_out = NULL for an image without a journal.
- */
+/* build the journal block map (jmap: journal block j -> disk block */
 static int build_journal_map(struct fs *fs, uint64_t **map_out, uint32_t *count_out)
 {
     struct ext4_inode jinode;
@@ -109,11 +105,7 @@ static int build_journal_map(struct fs *fs, uint64_t **map_out, uint32_t *count_
     return 0;
 }
 
-/*
- * Step 3 of the mount sequence (2.5): replay the journal if it is not empty, then
- * read the superblock and the group descriptors again (the log may hold newer
- * copies of them), and start using the journal.
- */
+/* step 3 of the mount sequence */
 static int recover_and_load_journal(struct fs *fs)
 {
     uint64_t *map = NULL;
@@ -199,7 +191,7 @@ int fs_mount(struct fs *fs, const char *image_path, bool readonly)
         return rc;
     }
 
-    /* Step 3: journal recovery runs before any other access (2.5). */
+    /* Step 3: journal recovery runs before any other access. */
     rc = recover_and_load_journal(fs);
     if (rc < 0) {
         gdt_free(fs);
@@ -207,7 +199,7 @@ int fs_mount(struct fs *fs, const char *image_path, bool readonly)
         return rc;
     }
 
-    /* Step 4: finish the deletes and truncates on the orphan list (2.5). */
+    /* Step 4: finish the deletes and truncates on the orphan list. */
     rc = cleanup_orphans(fs);
     if (rc < 0) {
         jnl_unload(fs);
@@ -216,7 +208,7 @@ int fs_mount(struct fs *fs, const char *image_path, bool readonly)
         return rc;
     }
 
-    /* Step 5: set the recover flag while mounted; a clean unmount clears it (2.5). */
+    /* Step 5: set the recover flag while mounted; a clean unmount clears it. */
     if (fs->jnl.loaded && !fs->readonly) {
         incompat = le32(fs->sb.s_feature_incompat);
         set_le32(&fs->sb.s_feature_incompat, incompat | EXT4_FEATURE_INCOMPAT_RECOVER);

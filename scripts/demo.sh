@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Demo for the presentation: mount, file operations, a crash and its recovery,
+# Demo: mount, file operations, a crash and its recovery,
 # superblock restore, and the bitmap-guided backup. Each step pauses for Enter
 # (set DEMO_NOPAUSE=1 to run straight through).
 #

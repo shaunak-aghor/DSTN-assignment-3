@@ -20,7 +20,7 @@ int orphan_add(struct fs *fs, uint32_t ino)
     if (rc < 0) {
         return rc;
     }
-    /* The new orphan points to the old head; the superblock points to it. */
+    /* The new orphan points to the old head; the superblcok points to it. */
     set_le32(&inode.i_dtime, head);
     rc = inode_write(fs, ino, &inode);
     if (rc < 0) {
@@ -41,7 +41,7 @@ int orphan_del(struct fs *fs, uint32_t ino)
     uint32_t next = 0;
     int rc = 0;
 
-    /* Find ino in the list and remember the orphan before it. */
+    /* Find ino in the list and remember the orphan befroe it. */
     while (cur != 0u && cur != ino && steps < limit) {
         rc = inode_read(fs, cur, &inode);
         if (rc < 0) {
@@ -115,45 +115,46 @@ int orphan_cleanup(struct fs *fs, uint32_t *count)
     int rc = 0;
 
     *count = 0;
-    /*
-     * Moving the head and finishing the inode must be one atomic step, which only the
-     * journal gives. Without one, leave the list to e2fsck instead of losing an inode.
-     */
-    if (ino != 0u && !fs->jnl.loaded) {
+    if (ino == 0u) {
+        return 0;
+    }
+    if (!fs->jnl.loaded) {
         LOG_ERR("orphan: the image has orphans but no journal; run e2fsck first");
         return -EIO;
     }
+
+    // clear head and finish all orphans inside one transaction
+    rc = jnl_begin(fs);
+    if (rc < 0) {
+        return rc;
+    }
+    set_le32(&fs->sb.s_last_orphan, 0u);
+    rc = sb_write(fs);
+    if (rc < 0) {
+        jnl_abort(fs);
+        return rc;
+    }
+
     while (ino != 0u) {
         if (ino < first_ino || ino > limit || *count >= limit) {
             LOG_ERR("orphan: invalid inode %u in the orphan list; stopping", ino);
+            jnl_abort(fs);
             return -EIO;
-        }
-        /* One transaction: the head moves to the next inode, and this one is finished. */
-        rc = jnl_begin(fs);
-        if (rc < 0) {
-            return rc;
         }
         rc = inode_read(fs, ino, &inode);
         if (rc == 0) {
             next = le32(inode.i_dtime);
-            set_le32(&fs->sb.s_last_orphan, next);
-            rc = sb_write(fs);
-        }
-        if (rc == 0) {
             rc = finish_orphan(fs, ino, &inode);
         }
         if (rc < 0) {
             jnl_abort(fs);
             return rc;
         }
-        rc = jnl_commit(fs);
-        if (rc < 0) {
-            return rc;
-        }
         *count = *count + 1u;
         ino = next;
     }
-    return 0;
+
+    return jnl_commit(fs);
 }
 
 /* Position of ino in the open-inode table, or -1. */

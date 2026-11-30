@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Orphan inodes (issue #39, presentation 2.5).
+# Orphan inodes.
 source "$(dirname "$0")/lib.sh"
 
 free_inodes() {

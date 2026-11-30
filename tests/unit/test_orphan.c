@@ -53,7 +53,7 @@ static void test_unlink_while_open(void)
     CHECK_EQ(fs_file_opened(&fs, ino), 0);
     CHECK_EQ(fs_write(&fs, ino, "orphan data", 11, 0), (ssize_t)11);
 
-    /* The last name goes, the file is open: it waits on the orphan list (2.5). */
+    /* The last name goes, the file is open: it waits on the orphan list. */
     CHECK_EQ(fs_unlink(&fs, "/f"), 0);
     CHECK_EQ_U32(le32(fs.sb.s_last_orphan), ino);
     CHECK_EQ(inode_read(&fs, ino, &inode), 0);

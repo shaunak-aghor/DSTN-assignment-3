@@ -1,10 +1,4 @@
-/*
- * JBD2 journal: load, transactions and commit (presentation 2.3).
- *
- * The log is written in the CSUM_V3 format of JBD2: 16-byte tags
- * (journal_block_tag3_t), a CRC32C tail in every descriptor block, and a CRC32C
- * in the commit block and the journal superblock. All JBD2 fields are big-endian.
- */
+/* JBD2 journal: load, transactions and commit */
 #include "journal.h"
 #include "blockdev.h"
 #include "byteorder.h"
@@ -22,7 +16,7 @@
 #define HEADER_SIZE 12u
 #define TAIL_SIZE 4u
 
-/* ------------------------------------------------------------ journal superblock */
+/* journal superblcok */
 
 static void jsb_set_checksum(journal_superblock_t *jsb)
 {
@@ -135,7 +129,7 @@ int jnl_load(struct fs *fs, uint64_t *map, uint32_t count)
     j->tx_quarantine_start = 0;
     j->loaded = true;
 
-    /* Our log uses the CSUM_V3 format (presentation 2.3, "Descriptor block and tags"). */
+    /* Our log uses the CSUM_V3 format. */
     incompat = be32(j->jsb.s_feature_incompat);
     if ((incompat & JBD2_FEATURE_INCOMPAT_CSUM_V3) == 0u && !fs->readonly) {
         /* Only one checksum version may be set, or e2fsck refuses the journal. */
@@ -182,7 +176,7 @@ int jnl_unload(struct fs *fs)
     return rc;
 }
 
-/* ------------------------------------------------------------ transactions */
+/* transactions */
 
 int jnl_begin(struct fs *fs)
 {
@@ -207,12 +201,7 @@ int jnl_begin(struct fs *fs)
     return 0;
 }
 
-/*
- * A write to the log failed, so its state on disk is unknown (JBD2's journal abort).
- * No more transactions: jnl_begin returns -EROFS, and the log is never marked empty,
- * so the committed transactions survive: the next mount sees s_start != 0 and must
- * replay the log first (jnl_recover, issue #38; until then the mount refuses it).
- */
+/* A write to the log failed, so its state on disk is unknown (JBD2's journal abort) */
 static void jnl_fail(struct fs *fs, uint32_t tid, int rc)
 {
     LOG_ERR("journal: commit of transaction %u failed: %d; no more writes until remount",
@@ -279,10 +268,7 @@ static uint32_t tag_checksum(const struct fs *fs, uint32_t tid, const uint8_t *l
     return crc32c(crc, logged, fs->block_size);
 }
 
-/*
- * Write one descriptor block at journal block j_desc and the copies of tx entries
- * [from, from + n) right after it. Returns 0 or a negative errno.
- */
+/* Write one descriptor block at journal block j_desc and the copies of tx entries [from */
 static int write_descriptor_and_copies(struct fs *fs, uint32_t tid, uint32_t j_desc,
                                        uint32_t from, uint32_t n)
 {
@@ -400,7 +386,7 @@ int jnl_commit(struct fs *fs)
         return 0;
     }
 
-    /* ensure_space (2.4): a transaction must fit; checkpoint first if the log is full. */
+    /* ensure_space: a transaction must fit; checkpoint first if the log is full. */
     needed = jnl_blocks_needed(fs, count);
     if (needed > j->maxlen - j->first) {
         LOG_ERR("journal: transaction of %u blocks does not fit in the log", count);
@@ -423,14 +409,7 @@ int jnl_commit(struct fs *fs)
         return rc;
     }
 
-    /*
-     * The log was empty: it starts at this transaction. This is written BEFORE the
-     * commit block, as JBD2 does. The presentation's pseudocode writes it after the
-     * commit; a crash between the two would leave a complete transaction with
-     * s_start = 0, and recovery would ignore it. A crash after this write and before
-     * the commit is harmless: recovery finds no commit block and replays nothing.
-     * If this write fails, the journal is marked failed below.
-     */
+    /* the log was empty: it starts at this transaction */
     if (be32(j->jsb.s_start) == 0u) {
         set_be32(&j->jsb.s_start, j->head);
         set_be32(&j->jsb.s_sequence, tid);

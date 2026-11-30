@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Integration test for ext4backup save and restore (Issue #42).
+# Integration test for ext4backup save and restore.
 source "$(dirname "$0")/lib.sh"
 
 EXT4BACKUP="$BUILD/ext4backup"

@@ -19,7 +19,7 @@ struct bc_entry *bc_list_find(struct bc_list *list, uint64_t blk)
     return NULL;
 }
 
-/* Make room for one more entry; returns 0 or -ENOMEM. */
+// Make room for one more entry; returns 0 or -ENOMEM.
 static int bc_list_grow(struct bc_list *list)
 {
     uint32_t new_capacity = 0;
@@ -85,7 +85,7 @@ int bc_read(struct fs *fs, uint64_t blk, void *buf)
 {
     struct bc_entry *entry = NULL;
 
-    /* The newest version: running transaction, then checkpoint list, then disk. */
+    // The newest version: running transction, then checkpoint list, then disk.
     if (fs->jnl.in_tx) {
         entry = bc_list_find(&fs->jnl.tx, blk);
         if (entry != NULL) {
@@ -112,7 +112,7 @@ int bc_write(struct fs *fs, uint64_t blk, const void *buf)
         return bc_list_put(&fs->jnl.tx, blk, (const uint8_t *)buf, fs->block_size);
     }
 
-    /* No transaction: write home, and keep a waiting copy of the block equal to it. */
+    /* No transction: write home, and keep a waiting copy of the block equal to it. */
     entry = bc_list_find(&fs->jnl.checkpoint, blk);
     if (entry != NULL) {
         memcpy(entry->data, buf, fs->block_size);

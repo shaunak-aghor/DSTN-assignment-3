@@ -1,17 +1,4 @@
-/*
- * ext4inspect: print our own view of on-disk structures, to compare with
- * dumpe2fs and debugfs while debugging (docs/fuse-book, chapter 6).
- *
- *   ext4inspect IMAGE sb
- *   ext4inspect IMAGE group N
- *   ext4inspect IMAGE inode N
- *   ext4inspect IMAGE extents N
- *   ext4inspect IMAGE dir N
- *   ext4inspect IMAGE block N
- *
- * The image is opened read-only. Field names follow dumpe2fs and debugfs where
- * they exist, so the outputs can be compared line by line.
- */
+// ext4inspect: print our own view of on-disk structures
 #include "blockdev.h"
 #include "byteorder.h"
 #include "csum.h"
@@ -34,7 +21,7 @@ static void print_usage(const char *prog)
             prog, prog);
 }
 
-/* Parse a decimal number; returns 0 on success, -1 if s is not a number. */
+// Parse a decimal number; returns 0 on succes, -1 if s is not a number.
 static int parse_u32(const char *s, uint32_t *out)
 {
     char *end = NULL;
@@ -166,12 +153,7 @@ static int cmd_inode(struct fs *fs, uint32_t ino)
     return 0;
 }
 
-/*
- * Print one node of an extent tree: its header, then its index or leaf entries.
- * capacity is the number of entries that fit in the node's buffer (4 or 340);
- * max_depth is 1 for the root and 0 for a block below it (our trees, 1.3).
- * Returns 0, or -1 if the header is not a valid extent header for that buffer.
- */
+// Print one node of an extent tree: its header, then its index or leaf entires
 static int print_extent_node(const uint8_t *node, uint32_t capacity, uint16_t max_depth,
                              const char *where)
 {
@@ -182,7 +164,7 @@ static int print_extent_node(const uint8_t *node, uint32_t capacity, uint16_t ma
 
     printf("%s: magic 0x%04x entries %u max %u depth %u\n", where, le16(eh->eh_magic),
            entries, le16(eh->eh_max), depth);
-    /* Same rules as the tree walker: entries <= eh_max <= what fits in the buffer. */
+    // Same rules as the tree walker: entries <= eh_max <= what fits in the buffer.
     if (le16(eh->eh_magic) != EXT4_EXTENT_MAGIC || le16(eh->eh_max) > capacity ||
         entries > le16(eh->eh_max) || depth > max_depth) {
         fprintf(stderr, "%s: corrupt extent header\n", where);
@@ -240,7 +222,7 @@ static int cmd_extents(struct fs *fs, uint32_t ino)
         return -1;
     }
 
-    /* Our trees have depth at most 1 (1.3), so one level of children is enough. */
+    /* Our trees have depth at most 1, so one level of children is enough. */
     if (le16_at(root + 6) == 0u) {
         return 0;
     }
@@ -268,10 +250,7 @@ static int cmd_extents(struct fs *fs, uint32_t ino)
     return 0;
 }
 
-/*
- * Print every entry of one directory block, including empty ones and the tail.
- * Returns 0, or -1 for a record that does not fit in the block.
- */
+// Print every entry of one directory block, including empty ones and the tail
 static int print_dir_block(const uint8_t *block, uint32_t block_size, uint32_t pblk)
 {
     uint32_t off = 0;
@@ -295,7 +274,7 @@ static int print_dir_block(const uint8_t *block, uint32_t block_size, uint32_t p
         off += rec_len;
     }
 
-    /* The rec_len values add up to exactly the block size (1.4). */
+    // The rec_len values add up to exactly the block size.
     if (off != block_size) {
         printf("  records end at %u, not at the block end %u\n", off, block_size);
         return -1;

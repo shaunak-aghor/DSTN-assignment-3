@@ -9,11 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/*
- * Copy the next component of path, starting at *pos, into name.
- * Skips repeated '/' characters. Sets *pos after the component.
- * Returns the component length, 0 at the end of the path, or -ENAMETOOLONG.
- */
+/* copy the next component of path, starting at *pos, into name */
 static int next_component(const char *path, size_t *pos, char *name)
 {
     size_t i = *pos;
@@ -48,10 +44,7 @@ static bool at_end(const char *path, size_t pos)
     return path[i] == '\0';
 }
 
-/*
- * Return true if path ends with '/' after at least one component, for example
- * "docs/" or "/lnk//". Such a path must name a directory (path_resolution(7)).
- */
+/* Return true if path ends with '/' after at least one component */
 bool namei_has_trailing_slash(const char *path)
 {
     size_t len = strlen(path);
@@ -69,12 +62,7 @@ bool namei_has_trailing_slash(const char *path)
     return path[len - 1u] == '/';
 }
 
-/*
- * Build target followed by rest into a new buffer. rest is empty or starts with '/',
- * so no separator is added: "/fast" with target "a.txt" gives "a.txt", and "/lnk/x"
- * with target "docs" gives "docs/x".
- * Returns the buffer (to be freed by the caller) or NULL if out of memory.
- */
+/* Build target followed by rest into a new buffer */
 static char *join_target_and_rest(const char *target, const char *rest)
 {
     size_t target_len = strlen(target);
@@ -91,11 +79,7 @@ static char *join_target_and_rest(const char *target, const char *rest)
     return joined;
 }
 
-/*
- * The recursive part of namei; depth counts the symbolic links followed so far.
- * Search permission is checked by the kernel (FUSE option default_permissions),
- * because this layer does not know the calling user.
- */
+/* The recursive part of namei; depth counts the symbolic links followed so far */
 static int namei_depth(struct fs *fs, const char *path, uint32_t start, bool follow_last,
                        uint32_t depth, uint32_t *out_ino)
 {
@@ -157,8 +141,7 @@ static int namei_depth(struct fs *fs, const char *path, uint32_t start, bool fol
             return rc;
         }
 
-        /* A link in the middle is always followed; the last one if asked, or if a
-         * trailing '/' requires a directory. */
+        /* a link in the middle is always followed */
         last = at_end(path, pos);
         follow = !last || follow_last || must_be_dir;
         if (inode_is_symlink(&node) && follow) {

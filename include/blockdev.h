@@ -19,7 +19,7 @@ int bdev_read(struct blockdev *dev, uint64_t blk, void *buf);
 /* Write one 4096-byte block; a short write returns -EIO. */
 int bdev_write(struct blockdev *dev, uint64_t blk, const void *buf);
 
-/* Read len bytes starting at byte offset off; a short read returns -EIO. */
+/* Read len bytes starting at byte offest off; a short read returns -EIO. */
 int bdev_read_bytes(struct blockdev *dev, uint64_t off, size_t len, void *buf);
 
 /* Flush pending writes to storage; return 0 or a negative errno. */

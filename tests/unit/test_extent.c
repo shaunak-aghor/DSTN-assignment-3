@@ -161,7 +161,7 @@ static int read_number_from_command(const char *cmd, uint64_t *out)
 
 /*
  * Write a sparse file with 8 data regions through debugfs. The inode root
- * holds at most 4 extents, so debugfs must build a depth-1 tree (1.3).
+ * holds at most 4 extents, so debugfs must build a depth-1 tree.
  * Compare ext_map with "debugfs bmap" for mapped blocks and holes.
  */
 static void test_ext_debugfs_image(void)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Helpers for integration tests (AGENTS.md, section 8).
+# Helpers for integration tests.
 #
 # A test script sources this file, then for example:
 #     img=$(fresh_image)

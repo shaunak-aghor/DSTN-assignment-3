@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Hard links and symbolic links through the mount (issue #31).
+# Hard links and symbolic links through the mount.
 source "$(dirname "$0")/lib.sh"
 
 img=$(fresh_image)

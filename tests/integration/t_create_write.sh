@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# create, write, append, overwrite, truncate and unlink through the mount (issue #30).
+# create, write, append, overwrite, truncate and unlink through the mount.
 # After unmounting, e2fsck must be clean and debugfs must read the same bytes.
 source "$(dirname "$0")/lib.sh"
 

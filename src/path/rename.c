@@ -10,7 +10,7 @@
 #include <string.h>
 #include <time.h>
 
-/* One side of a rename: the parent directory, the name, and the inode it names. */
+/* One side of a rename: the parent directry, the name, and the inode it names. */
 struct rename_end {
     uint32_t parent;
     char name[NAMEI_NAME_MAX + 1u];
@@ -62,10 +62,7 @@ static int resolve_end(struct fs *fs, const char *path, struct rename_end *end)
     return 0;
 }
 
-/*
- * Return -EINVAL if directory dir_ino is dir or an ancestor of dir: walk up from
- * dir through ".." to the root and look for dir_ino.
- */
+/* Return -EINVAL if directry dir_ino is dir or an ancestor of dir */
 static int check_not_inside(struct fs *fs, uint32_t dir_ino, uint32_t dir)
 {
     uint32_t cur = dir;
@@ -161,10 +158,7 @@ static int move_dir_parent(struct fs *fs, const struct rename_end *from, uint32_
     return change_links(fs, new_parent, 1);
 }
 
-/*
- * A directory moving to a new parent gives that parent one more link (its ".."),
- * unless it replaces a directory there. Check the limit before changing anything.
- */
+/* a directory moving to a new parent gives that parent one more link (its "..") */
 static int check_parent_room(struct fs *fs, const struct rename_end *from,
                              const struct rename_end *to)
 {

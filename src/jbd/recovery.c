@@ -1,9 +1,4 @@
-/*
- * Journal recovery: PASS_SCAN, PASS_REVOKE, PASS_REPLAY (presentation 2.5).
- *
- * The log can come from this program (CSUM_V3, 16-byte tags) or from Linux, so
- * the older tag format (8 or 12 bytes, no checksum) is read too.
- */
+/* Journal recovery: PASS_SCAN, PASS_REVOKE, PASS_REPLAY */
 #include "recovery.h"
 #include "blockdev.h"
 #include "byteorder.h"
@@ -45,7 +40,7 @@ struct revoke_table {
     uint32_t capacity;
 };
 
-/* next(j) of the presentation: j + 1, or s_first after the last block. */
+/* next(j) : j + 1, or s_first after the last block. */
 static uint32_t log_next(const struct log_info *log, uint32_t j)
 {
     if (j + 1u >= log->maxlen) {
@@ -70,7 +65,7 @@ static bool is_log_block(const uint8_t *buf, uint32_t *type, uint32_t *seq)
     return true;
 }
 
-/* CSUM_V3: CRC32C of a block whose 4-byte checksum field at off is taken as 0. */
+/* CSUM_V3: CRC32C of a block whose 4-byte cheksum field at off is taken as 0. */
 static bool block_checksum_ok(const struct log_info *log, uint8_t *buf, uint32_t off)
 {
     uint32_t stored = be32_at(buf + off);
@@ -82,11 +77,7 @@ static bool block_checksum_ok(const struct log_info *log, uint8_t *buf, uint32_t
     return crc == stored;
 }
 
-/*
- * Walk the tags of a descriptor block. For each tag, call visit (if not NULL) with
- * the tag's position i, home block, flags and stored checksum. Returns the number
- * of tags (= logged blocks that follow the descriptor).
- */
+/* walk the tags of a descriptor block */
 typedef int (*tag_visit_fn)(void *arg, uint32_t i, uint64_t home, uint32_t flags,
                             uint32_t checksum);
 
@@ -133,13 +124,9 @@ static uint32_t walk_tags(const struct log_info *log, const uint8_t *desc, tag_v
     return n;
 }
 
-/* ------------------------------------------------------------ PASS_SCAN */
+/* PASS_SCAN */
 
-/*
- * Follow the log from start with sequence seq. Returns the number of complete
- * transactions; a transaction is complete if and only if its commit block is at
- * the expected position, with the expected sequence and a correct checksum (2.3).
- */
+/* Follow the log from start with sequence seq */
 static int pass_scan(struct fs *fs, const struct log_info *log, uint32_t start, uint32_t seq,
                      uint32_t *complete)
 {
@@ -196,7 +183,7 @@ static int pass_scan(struct fs *fs, const struct log_info *log, uint32_t start, 
     return 0;
 }
 
-/* ------------------------------------------------------------ PASS_REVOKE */
+/* PASS_REVOKE */
 
 /* True if sequence a is b or later; sequences wrap around at 2^32, as in JBD2. */
 static bool seq_at_or_after(uint32_t a, uint32_t b)
@@ -324,7 +311,7 @@ static int pass_revoke(struct fs *fs, const struct log_info *log, uint32_t start
     return rc;
 }
 
-/* ------------------------------------------------------------ PASS_REPLAY */
+/* PASS_REPLAY */
 
 struct replay_ctx {
     struct fs *fs;
@@ -371,7 +358,7 @@ static int replay_tag(void *arg, uint32_t i, uint64_t home, uint32_t flags, uint
             return -EIO;
         }
     }
-    /* Undo the escape: the first 4 bytes were the magic number (2.3). */
+    /* Undo the escape: the first 4 bytes were the magic number. */
     if ((flags & JBD2_FLAG_ESCAPE) != 0u) {
         set_be32(ctx->copy, JBD2_MAGIC_NUMBER);
     }
@@ -438,7 +425,7 @@ static int pass_replay(struct fs *fs, const struct log_info *log, uint32_t start
     return rc;
 }
 
-/* ------------------------------------------------------------ entry */
+/* entry */
 
 static int write_empty_jsb(struct fs *fs, const struct log_info *log, uint8_t *block,
                            uint32_t next_seq)

@@ -46,15 +46,12 @@ int do_link(struct fs *fs, const char *existing_path, const char *new_path)
     if (rc != -ENOENT) {
         return rc;
     }
-    /* "new/" names a directory, and link never makes one. */
+    /* "new/" names a directry, and link never makes one. */
     if (namei_has_trailing_slash(new_path)) {
         return -ENOENT;
     }
 
-    /*
-     * Both names are equal: there is no "original" (1.4). The count goes up first, so
-     * a failure in between leaves one link too many (fsck fixes it), never too few.
-     */
+    /* both names are equal: there is no "original" */
     set_le16(&inode.i_links_count, (uint16_t)(links + 1u));
     set_le32(&inode.i_ctime, (uint32_t)time(NULL));
     rc = inode_write(fs, ino, &inode);

@@ -209,7 +209,7 @@ static int collect_used_runs(struct fs *fs, struct run_list *runs)
             if (!bmp_test(bmp, i)) {
                 continue;
             }
-            if (active && cur_start + (uint64_t)cur_len == blk && cur_len < UINT32_MAX) {
+            if (active && cur_start + (uint64_t)cur_len == blk) {
                 cur_len++;
                 continue;
             }
@@ -333,11 +333,6 @@ int backup_save(struct fs *fs, const char *out_path)
     if (rc < 0) {
         free(runs.items);
         return rc;
-    }
-
-    if (runs.count > UINT32_MAX) {
-        free(runs.items);
-        return -EOVERFLOW;
     }
 
     rc = write_backup_file(fs, &runs, out_path);

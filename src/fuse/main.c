@@ -7,23 +7,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-/*
- * Options always passed to FUSE:
- *   -s                      single-threaded (AGENTS.md, section 3)
- *   -o default_permissions  the kernel checks permission bits from getattr
- * "-o ro" is added when sb_load decides the image may only be read.
- */
+// options always passed to FUSE
 static const char *const fixed_options[] = {"-s", "-o", "default_permissions"};
 #define FIXED_OPTION_COUNT 3
 static const char *const readonly_options[] = {"-o", "ro"};
 static const char *const readwrite_options[] = {"-o", "rw"};
 #define MODE_OPTION_COUNT 2
 
-/*
- * Look through one comma-separated option list. "ro" sets *readonly, "rw" clears it,
- * so the last one wins, as in libfuse. A backslash escapes the next character, so
- * "\\," does not split and "r\\o" is read as "ro".
- */
+// Look through one comma-seperated option list
 static void scan_option_list(const char *options, bool *readonly)
 {
     char opt[256];
@@ -62,10 +53,7 @@ static void scan_option_list(const char *options, bool *readonly)
     }
 }
 
-/*
- * True if the FUSE options ask for a read-only mount: "-r", "-o ro" or "-oro", also
- * inside a comma list. Every option is scanned and the last "ro" or "rw" wins.
- */
+// True if the FUSE options ask for a read-only mount
 static bool wants_readonly(int argc, char *argv[])
 {
     bool readonly = false;
@@ -107,19 +95,14 @@ int main(int argc, char *argv[])
     }
     image_path = argv[1];
 
-    /* Run the mount sequence before FUSE starts, so a bad image is never mounted (2.5). */
+    /* Run the mount sequence befroe FUSE starts, so a bad image is never mounted. */
     rc = fs_mount(&fs, image_path, wants_readonly(argc, argv));
     if (rc < 0) {
         fprintf(stderr, "%s: cannot mount '%s': %s\n", argv[0], image_path, strerror(-rc));
         return 1;
     }
 
-    /*
-     * Build [prog, MOUNTPOINT, user options, fixed options, mode]; IMAGE is not passed
-     * to FUSE. "-r" is not forwarded: libfuse would apply it after a grouped "-o rw".
-     * One "-o ro" or "-o rw" comes last and matches how the image was opened, so the
-     * kernel mount and fs.readonly always agree.
-     */
+    // build [prog, MOUNTPOINT, user options, fixed options, mode]; IMAGE is not passed to FUSE
     fuse_argc = argc - 1 + FIXED_OPTION_COUNT + MODE_OPTION_COUNT;
     fuse_argv = calloc((size_t)fuse_argc + 1u, sizeof(char *));
     if (fuse_argv == NULL) {
@@ -151,7 +134,7 @@ int main(int argc, char *argv[])
     }
     fuse_argc = out;
 
-    /* fs_unmount is called by the destroy callback when FUSE stops. */
+    // fs_unmount is called by the destroy callback when FUSE stops.
     rc = fuse_main(fuse_argc, fuse_argv, ext4_fuse_ops(), &fs);
     free(fuse_argv);
 

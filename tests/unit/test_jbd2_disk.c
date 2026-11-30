@@ -23,7 +23,7 @@ static void test_jbd2_layout(void)
 
 static void test_jbd2_superblock_parse(void)
 {
-    /* First 32 bytes of journal block 0 from small.img (presentation 2.3). */
+    /* First 32 bytes of journal block 0 from small.img. */
     const uint8_t sample[32] = {
         0xC0, 0x3B, 0x39, 0x98,
         0x00, 0x00, 0x00, 0x04,

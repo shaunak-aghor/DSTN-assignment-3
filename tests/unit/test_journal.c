@@ -42,7 +42,7 @@ static void test_block_list(void)
     CHECK_EQ(bc_list_put(&list, 100, a, sizeof(a)), 0);
     CHECK_EQ(bc_list_put(&list, 200, a, sizeof(a)), 0);
 
-    /* The same block again: the last version replaces the first (2.3). */
+    /* The same block again: the last version replaces the first. */
     CHECK_EQ(bc_list_put(&list, 100, b, sizeof(b)), 0);
     CHECK_EQ_U32(list.count, 2u);
     CHECK(bc_list_find(&list, 100) != NULL);
@@ -65,7 +65,7 @@ static void test_blocks_needed(void)
 
     memset(&fs, 0, sizeof(fs));
     fs.block_size = 4096;
-    /* One descriptor holds 254 tags (2.3); plus one commit block. */
+    /* One descriptor holds 254 tags; plus one commit block. */
     CHECK_EQ_U32(jnl_blocks_needed(&fs, 1), 3u);
     CHECK_EQ_U32(jnl_blocks_needed(&fs, 254), 256u);
     CHECK_EQ_U32(jnl_blocks_needed(&fs, 255), 258u);
@@ -102,7 +102,7 @@ static void test_abort_commit_checkpoint(void)
     CHECK_EQ(bdev_read(&fs.dev, gd_block_bitmap(&fs, 2), disk), 0);
     CHECK(memcmp(block, disk, 4096) == 0);
 
-    /* Commit: reads see the new bitmap; the home block keeps the old one (2.4). */
+    /* Commit: reads see the new bitmap; the home block keeps the old one. */
     CHECK_EQ(jnl_begin(&fs), 0);
     CHECK_EQ(balloc(&fs, target, 1, &blk, &got), 0);
     target = blk;

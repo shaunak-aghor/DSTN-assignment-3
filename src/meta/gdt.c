@@ -9,11 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/*
- * A descriptor must point inside the file system: both bitmaps and the whole inode
- * table. Otherwise later block numbers computed from it could wrap around and hit
- * the superblock. Returns true if the locations are possible.
- */
+// A descriptor must point inside the file system: both bitmaps and the whole inode table
 static bool gd_locations_ok(const struct fs *fs, const struct ext4_group_desc *gd)
 {
     uint64_t total = sb_blocks_count(&fs->sb);
@@ -23,7 +19,7 @@ static bool gd_locations_ok(const struct fs *fs, const struct ext4_group_desc *g
     uint64_t itable_bytes = (uint64_t)le32(fs->sb.s_inodes_per_group) * fs->inode_size;
     uint64_t itable_blocks = itable_bytes / fs->block_size;
 
-    /* A partly used last block still belongs to the table: round up. */
+    // A partly used last block still belongs to the table: round up.
     if (itable_bytes % fs->block_size != 0u) {
         itable_blocks = itable_blocks + 1u;
     }
@@ -217,11 +213,7 @@ int gd_write(struct fs *fs, uint32_t group)
         csum_gd_set(fs->fs_seed, group, gd);
     }
 
-    /*
-     * Several descriptors share one block. Fill every descriptor of the block from
-     * the in-memory table (verified at mount), so nothing unverified is written back;
-     * the bytes after the last group are kept as they are on disk.
-     */
+    // several descirptors share one block
     rc = bc_read(fs, blk, block);
     if (rc < 0) {
         LOG_ERR("gdt: read of block %u failed: %d", blk, rc);

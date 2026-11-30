@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# rename through the mount (issue #32): same directory, across directories,
+# rename through the mount: same directory, across directories,
 # replacing files and empty directories, and the error cases.
 source "$(dirname "$0")/lib.sh"
 

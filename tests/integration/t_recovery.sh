@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Journal recovery at mount (issue #38). The reference is e2fsck, which replays the
+# Journal recovery at mount. The reference is e2fsck, which replays the
 # same logs with its own implementation of JBD2.
 source "$(dirname "$0")/lib.sh"
 
@@ -10,7 +10,7 @@ crash_daemon() {
     fusermount3 -u "$MNT" 2>/dev/null || fusermount3 -uz "$MNT"
 }
 
-# Mount and unmount: the mount sequence replays the journal (2.5).
+# Mount and unmount: the mount sequence replays the journal.
 recover_with_daemon() {
     mount_fs "$1"
     unmount_fs

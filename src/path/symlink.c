@@ -14,7 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* A fast symlink stores its target in the 60 bytes of i_block (1.4). */
+/* A fast symlink stores its target in the 60 bytes of i_block. */
 #define FAST_SYMLINK_MAX 60u
 
 int do_readlink(struct fs *fs, uint32_t ino, char *buf, size_t size)
@@ -51,7 +51,7 @@ int do_readlink(struct fs *fs, uint32_t ino, char *buf, size_t size)
         return -ENOMEM;
     }
 
-    /* Test the flags, not only the size: EXTENTS set means a slow link (1.4). */
+    /* Test the flags, not only the size: EXTENTS set means a slow link. */
     if (inode_uses_extents(&inode)) {
         got = file_read(fs, ino, target, (size_t)target_len, 0u);
         if (got < 0) {
@@ -84,7 +84,7 @@ int do_readlink(struct fs *fs, uint32_t ino, char *buf, size_t size)
     return (int)target_len;
 }
 
-/* Slow link: store the target in one new data block mapped by an extent (1.4). */
+/* Slow link: store the target in one new data block mapped by an extent. */
 static int write_slow_target(struct fs *fs, uint32_t ino, struct ext4_inode *inode,
                              const char *target, size_t len)
 {
@@ -147,7 +147,7 @@ int do_symlink(struct fs *fs, const char *target, const char *link_path, uint32_
     if (rc != -ENOENT) {
         return rc;
     }
-    /* "link/" names a directory, and symlink never makes one. */
+    /* "link/" names a directry, and symlink never makes one. */
     if (namei_has_trailing_slash(link_path)) {
         return -ENOENT;
     }

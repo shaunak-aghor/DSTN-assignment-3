@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mkdir, rmdir and rm -r through the mount, with link counts (issue #30).
+# mkdir, rmdir and rm -r through the mount, with link counts.
 source "$(dirname "$0")/lib.sh"
 
 img=$(fresh_image)
@@ -9,7 +9,7 @@ root_links=$(stat -c %h "$MNT")
 mkdir -p "$MNT/a/b/c"
 mkdir "$MNT/a/b2"
 
-# A directory has 2 links plus one per subdirectory; the root gained one (1.4).
+# A directory has 2 links plus one per subdirectory; the root gained one.
 [ "$(stat -c %h "$MNT/a")" = 4 ] || fail "links of a: $(stat -c %h "$MNT/a")"
 [ "$(stat -c %h "$MNT/a/b/c")" = 2 ] || fail "links of a/b/c"
 [ "$(stat -c %h "$MNT")" = $((root_links + 1)) ] || fail "links of /"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ext4inspect (issue #20) must agree with dumpe2fs and debugfs on the same image.
+# ext4inspect must agree with dumpe2fs and debugfs on the same image.
 source "$(dirname "$0")/lib.sh"
 
 INSPECT="$BUILD/ext4inspect"

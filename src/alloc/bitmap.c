@@ -70,7 +70,7 @@ static void mark_padding(uint8_t *buf, uint32_t start, uint32_t block_size)
     }
 }
 
-/* Mark block blk as used if it lies inside group g. */
+// Mark block blk as used if it lies inside group g.
 static void mark_if_in_group(const struct fs *fs, uint8_t *buf, uint32_t g, uint32_t blk)
 {
     uint32_t first = group_first_block(fs, g);
@@ -81,10 +81,7 @@ static void mark_if_in_group(const struct fs *fs, uint8_t *buf, uint32_t g, uint
     }
 }
 
-/*
- * Build the block bitmap of a BLOCK_UNINIT group: only the group's own metadata is
- * in use (presentation 1.1, bg_flags). Follows ext4_init_block_bitmap in the kernel.
- */
+// Build the block bitmap of a BLOCK_UNINIT group: only the group's own metadata is in use
 static void build_uninit_block_bitmap(const struct fs *fs, uint32_t g, uint8_t *buf)
 {
     uint32_t count = group_block_count(fs, g);
@@ -95,7 +92,7 @@ static void build_uninit_block_bitmap(const struct fs *fs, uint32_t g, uint8_t *
 
     memset(buf, 0, fs->block_size);
 
-    /* Superblock copy, group descriptor table copy and reserved GDT blocks (2.1). */
+    // Superblock copy, group descirptor table copy and reserved GDT blocks.
     if (group_has_super(g)) {
         meta_blocks = 1u + gdt_block_count(fs) + le16(fs->sb.s_reserved_gdt_blocks);
         /* A corrupt count must not write past the bitmap: stop at the group end. */
@@ -110,7 +107,7 @@ static void build_uninit_block_bitmap(const struct fs *fs, uint32_t g, uint8_t *
         mark_if_in_group(fs, buf, g, itable + i);
     }
 
-    /* In a short last group, the bits after the end of the device are set (1.2). */
+    // In a short last group, the bits after the end of the device are set.
     mark_padding(buf, count, fs->block_size);
 }
 
@@ -207,7 +204,7 @@ int bmp_store_block(struct fs *fs, uint32_t g, const uint8_t *buf)
     }
     rc = gd_write(fs, g);
     if (rc < 0) {
-        /* Leave the in-memory descriptor as it was (AGENTS.md, section 5). */
+        // Leave the in-memory descirptor as it was.
         *gd = saved;
     }
     return rc;

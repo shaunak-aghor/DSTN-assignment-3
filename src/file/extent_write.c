@@ -1,12 +1,4 @@
-/*
- * Changing extent trees: insert (with merge, grow and split) and remove from a
- * logical block (truncate). Presentation 1.3. Trees have depth 0 or 1.
- *
- * A node is a header (12 bytes) followed by 12-byte entries. In a leaf (depth 0)
- * an entry is an extent (ee_block, ee_len, ee_start); in an index node (depth 1)
- * it is an index (ei_block, ei_leaf). The root node is i_block (max 4 entries);
- * a tree block holds max 340 entries and ends with a 4-byte checksum.
- */
+/* Changing extent trees: insert (with merge */
 #include "extent.h"
 #include "alloc.h"
 #include "bcache.h"
@@ -32,7 +24,7 @@ struct ext_rec {
     bool unwritten;
 };
 
-/* ---------------------------------------------------------------- node fields */
+/* node fields */
 
 static uint16_t node_entries(const uint8_t *node)
 {
@@ -79,7 +71,7 @@ static struct ext_rec ext_get(uint8_t *node, uint32_t i)
     r.pblk = (start_hi << 32) | start_lo;
     r.unwritten = false;
 
-    /* ee_len above 32768 marks an unwritten extent of ee_len - 32768 blocks (1.3). */
+    /* ee_len above 32768 marks an unwritten extent of ee_len - 32768 blocks. */
     if (r.len > EXT_MAX_LEN) {
         r.len = r.len - EXT_MAX_LEN;
         r.unwritten = true;
@@ -126,7 +118,7 @@ static void idx_put(uint8_t *node, uint32_t i, uint32_t lblk, uint64_t leaf)
     set_le16(e + 10, 0u);
 }
 
-/* Shift entries [from, count) one place to the right, to make room at from. */
+/* Shift entires [from, count) one place to the right, to make room at from. */
 static void node_open_gap(uint8_t *node, uint32_t from, uint32_t count)
 {
     uint8_t *src = node_entry(node, from);
@@ -146,7 +138,7 @@ static void node_remove_entry(uint8_t *node, uint32_t i)
     node_set_entries(node, (uint16_t)(count - 1u));
 }
 
-/* ---------------------------------------------------------------- tree blocks */
+/* tree blocks */
 
 static uint32_t inode_seed(const struct fs *fs, uint32_t ino, const struct ext4_inode *inode)
 {
@@ -198,10 +190,7 @@ static void release_block(struct fs *fs, uint64_t blk)
     }
 }
 
-/*
- * The root in i_block must be a valid depth 0 or 1 node: magic, eh_max at most 4,
- * eh_entries at most eh_max, and an index root with at least one child.
- */
+/* the root in i_block must be a valid depth 0 or 1 node */
 static int check_root(uint32_t ino, uint8_t *root)
 {
     uint16_t max = node_max(root);
@@ -216,13 +205,9 @@ static int check_root(uint32_t ino, uint8_t *root)
     return 0;
 }
 
-/* ---------------------------------------------------------------- insert */
+/* insert */
 
-/*
- * Insert r into a leaf node with room for max entries (presentation 1.3):
- * case 1 merges with the previous extent, case 2 inserts in sorted position.
- * Returns 0, -ENOSPC when the node is full (case 3), or -EEXIST on overlap.
- */
+/* Insert r into a leaf node with room for max entries */
 static int leaf_insert(uint8_t *node, uint32_t max, struct ext_rec r)
 {
     uint32_t count = node_entries(node);
@@ -266,10 +251,7 @@ static int leaf_insert(uint8_t *node, uint32_t max, struct ext_rec r)
     return 0;
 }
 
-/*
- * Root full at depth 0: move its extents into a new leaf block N and make the
- * root an index with one entry pointing to N (presentation 1.3, "Growing in depth").
- */
+/* root full at depth 0: move its extents into a new leaf block N and make the root */
 static int grow_depth(struct fs *fs, uint32_t seed, struct ext4_inode *inode, uint64_t goal)
 {
     uint8_t *root = (uint8_t *)inode->i_block;
@@ -340,11 +322,7 @@ static void root_insert_index(uint8_t *root, uint32_t lblk, uint64_t leaf)
     node_set_entries(root, (uint16_t)(count + 1u));
 }
 
-/*
- * Leaf k is full: move its upper half into a new leaf block (presentation 1.3).
- * The halves are taken from the leaf's actual entry count (170 + 170 for a full
- * 4 KiB leaf).
- */
+/* Leaf k is full: move its upper half into a new leaf block */
 static int split_leaf(struct fs *fs, uint32_t seed, struct ext4_inode *inode, uint32_t k,
                       uint8_t *leaf)
 {
@@ -503,17 +481,14 @@ int ext_insert(struct fs *fs, uint32_t ino, struct ext4_inode *inode, uint32_t l
         return rc;
     }
 
-    /* i_blocks counts every block the inode owns: data and tree blocks (1.3). */
+    /* i_blocks counts every block the inode owns: data and tree blocks. */
     inode_add_blocks(fs, inode, (int64_t)len);
     return 0;
 }
 
-/* ---------------------------------------------------------------- remove */
+/* remove */
 
-/*
- * Remove the mappings at or after keep from one leaf node, last extent first,
- * and free their data blocks. Returns 0 or a negative errno.
- */
+/* remove the mappings at or after keep from one leaf node, last extent first */
 static int leaf_remove_from(struct fs *fs, uint8_t *node, uint32_t keep)
 {
     uint32_t i = node_entries(node);
@@ -559,10 +534,7 @@ static uint64_t leaf_block_count(uint8_t *node)
     return total;
 }
 
-/*
- * Depth 1 with at most 4 extents left in all leaves together: move them back into
- * the root (depth 0) and free the leaf blocks (presentation 1.3, truncate).
- */
+/* depth 1 with at most 4 extents left in all leaves together */
 static int shrink_to_depth0(struct fs *fs, uint32_t seed, struct ext4_inode *inode)
 {
     uint8_t *root = (uint8_t *)inode->i_block;

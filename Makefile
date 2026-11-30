@@ -93,7 +93,7 @@ $(BUILD)/tests/%: $(OBJDIR)/tests/unit/%.o $(LIBCORE)
 	@mkdir -p $(@D)
 	$(CC) $(LDFLAGS) -o $@ $< $(LIBCORE) $(LDLIBS)
 
-# Only src/fuse/ sees the libfuse headers (AGENTS.md, section 3).
+# Only src/fuse/ sees the libfuse headers.
 $(OBJDIR)/src/fuse/%.o: src/fuse/%.c
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(FUSE_CFLAGS) $(CFLAGS) -c $< -o $@
