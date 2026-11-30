@@ -18,30 +18,42 @@ static const char *const fixed_options[] = {"-s", "-o", "default_permissions"};
 static const char *const readonly_options[] = {"-o", "ro"};
 #define READONLY_OPTION_COUNT 2
 
+/* True if the comma-separated option list contains "ro". */
+static bool list_has_ro(const char *options)
+{
+    char list[256];
+    char *opt = NULL;
+    char *rest = NULL;
+
+    strncpy(list, options, sizeof(list) - 1u);
+    list[sizeof(list) - 1u] = '\0';
+    opt = strtok_r(list, ",", &rest);
+    while (opt != NULL) {
+        if (strcmp(opt, "ro") == 0) {
+            return true;
+        }
+        opt = strtok_r(NULL, ",", &rest);
+    }
+    return false;
+}
+
 /*
- * True if the FUSE options ask for a read-only mount: "-o ro", or "ro" inside a
- * comma list such as "-o ro,allow_other". Then the image is opened read-only too.
+ * True if the FUSE options ask for a read-only mount: "-r", "-o ro", or "-oro", also
+ * inside a comma list such as "-o ro,allow_other". Then the image is opened read-only.
  */
 static bool wants_readonly(int argc, char *argv[])
 {
     int i = 0;
 
-    for (i = 2; i + 1 < argc; i++) {
-        char list[256];
-        char *opt = NULL;
-        char *rest = NULL;
-
-        if (strcmp(argv[i], "-o") != 0) {
-            continue;
+    for (i = 2; i < argc; i++) {
+        if (strcmp(argv[i], "-r") == 0) {
+            return true;
         }
-        strncpy(list, argv[i + 1], sizeof(list) - 1u);
-        list[sizeof(list) - 1u] = '\0';
-        opt = strtok_r(list, ",", &rest);
-        while (opt != NULL) {
-            if (strcmp(opt, "ro") == 0) {
-                return true;
-            }
-            opt = strtok_r(NULL, ",", &rest);
+        if (strcmp(argv[i], "-o") == 0 && i + 1 < argc && list_has_ro(argv[i + 1])) {
+            return true;
+        }
+        if (strncmp(argv[i], "-o", 2) == 0 && argv[i][2] != '\0' && list_has_ro(argv[i] + 2)) {
+            return true;
         }
     }
     return false;
