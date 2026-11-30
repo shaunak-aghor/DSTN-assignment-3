@@ -1,5 +1,6 @@
 #include "bitmap.h"
 #include "super.h"
+#include "bcache.h"
 #include "blockdev.h"
 #include "byteorder.h"
 #include "csum.h"
@@ -247,13 +248,13 @@ int sb_write(struct fs *fs)
     }
 
     /* The superblock shares block 0 with the boot area: read, patch, write. */
-    rc = bdev_read(&fs->dev, blk, block);
+    rc = bc_read(fs, blk, block);
     if (rc < 0) {
         LOG_ERR("superblock: read of block %llu failed: %d", (unsigned long long)blk, rc);
         return rc;
     }
     memcpy(block + off_in_block, &fs->sb, sizeof(fs->sb));
-    rc = bdev_write(&fs->dev, blk, block);
+    rc = bc_write(fs, blk, block);
     if (rc < 0) {
         LOG_ERR("superblock: write of block %llu failed: %d", (unsigned long long)blk, rc);
         return rc;

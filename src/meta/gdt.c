@@ -1,4 +1,5 @@
 #include "super.h"
+#include "bcache.h"
 #include "blockdev.h"
 #include "byteorder.h"
 #include "csum.h"
@@ -221,7 +222,7 @@ int gd_write(struct fs *fs, uint32_t group)
      * the in-memory table (verified at mount), so nothing unverified is written back;
      * the bytes after the last group are kept as they are on disk.
      */
-    rc = bdev_read(&fs->dev, blk, block);
+    rc = bc_read(fs, blk, block);
     if (rc < 0) {
         LOG_ERR("gdt: read of block %u failed: %d", blk, rc);
         return rc;
@@ -231,7 +232,7 @@ int gd_write(struct fs *fs, uint32_t group)
 
         memcpy(block + off_in_block, &fs->gd[g], desc_size);
     }
-    rc = bdev_write(&fs->dev, blk, block);
+    rc = bc_write(fs, blk, block);
     if (rc < 0) {
         LOG_ERR("gdt: write of block %u failed: %d", blk, rc);
         return rc;

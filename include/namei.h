@@ -41,6 +41,13 @@ int namei(struct fs *fs, const char *path, uint32_t start, bool follow_last,
 int namei_parent(struct fs *fs, const char *path, uint32_t *dir_ino, char *name);
 
 /*
+ * True if path ends with '/' after at least one component, for example "docs/" or
+ * "/lnk//". Such a path must name a directory (path_resolution(7)), so link and
+ * symlink cannot create it.
+ */
+bool namei_has_trailing_slash(const char *path);
+
+/*
  * Read the target of symbolic link ino (presentation 1.4, "Symbolic links: fast and slow").
  * A fast link keeps the target in i_block; a slow link (EXTENTS flag set) keeps it in
  * one data block. The target is not NUL-terminated on disk; buf is NUL-terminated here.
@@ -53,5 +60,45 @@ int namei_parent(struct fs *fs, const char *path, uint32_t *dir_ino, char *name)
  * Returns the full target length on success, or -EINVAL (not a symlink), -EIO, -ENOMEM.
  */
 int do_readlink(struct fs *fs, uint32_t ino, char *buf, size_t size);
+
+/* A file can have at most this many hard links (i_links_count is 16 bits; 1.4). */
+#define NAMEI_MAX_LINKS 65000u
+
+/*
+ * Make new_path a second name of existing_path (presentation 1.4, "link"):
+ * add a directory entry with the same inode number and increase i_links_count.
+ * The last component of existing_path is not followed. Directories cannot get
+ * hard links (-EPERM).
+ * Returns 0, -EEXIST, -ENOENT, -EPERM, -EMLINK, or another negative errno.
+ */
+int do_link(struct fs *fs, const char *existing_path, const char *new_path);
+
+/*
+ * Create the symbolic link link_path with the given target (presentation 1.4,
+ * "symlink"): a target shorter than 60 bytes is stored in i_block (fast link),
+ * a longer one in one data block mapped by an extent (slow link).
+ * uid, gid: owner of the new link.
+ * Returns 0, -EEXIST, -ENAMETOOLONG (target of a block or more), -ENOSPC, ...
+ */
+int do_symlink(struct fs *fs, const char *target, const char *link_path, uint32_t uid,
+               uint32_t gid);
+
+/* rename flags (the values of RENAME_NOREPLACE and RENAME_EXCHANGE in Linux). */
+#define NAMEI_RENAME_NOREPLACE 1u
+#define NAMEI_RENAME_EXCHANGE 2u
+
+/*
+ * Rename old_path to new_path. The presentation has no rename algorithm, so this
+ * follows POSIX rename(2), built from the operations of 1.4:
+ *   - an existing new_path is replaced: a file by a non-directory, an empty
+ *     directory by a directory (-EISDIR, -ENOTDIR, -ENOTEMPTY otherwise);
+ *   - a directory cannot move into itself or below itself (-EINVAL);
+ *   - two names of the same inode: nothing happens;
+ *   - a directory that changes parent gets a new "..", and both parents' link
+ *     counts change by one.
+ * flags: 0 or NAMEI_RENAME_NOREPLACE (-EEXIST if new_path exists);
+ * NAMEI_RENAME_EXCHANGE is not supported (-EINVAL).
+ */
+int do_rename(struct fs *fs, const char *old_path, const char *new_path, uint32_t flags);
 
 #endif

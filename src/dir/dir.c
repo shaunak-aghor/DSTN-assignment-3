@@ -1,4 +1,5 @@
 #include "dir.h"
+#include "bcache.h"
 #include "blockdev.h"
 #include "byteorder.h"
 #include "csum.h"
@@ -106,7 +107,7 @@ int dir_iterate(struct fs *fs, uint32_t dir_ino, dir_iter_cb cb, void *arg)
             return -EIO;
         }
 
-        rc = bdev_read(&fs->dev, pblk, blk_buf);
+        rc = bc_read(fs, pblk, blk_buf);
         if (rc < 0) {
             free(blk_buf);
             return rc;

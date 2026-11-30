@@ -9,6 +9,7 @@
  */
 #include "extent.h"
 #include "alloc.h"
+#include "bcache.h"
 #include "blockdev.h"
 #include "byteorder.h"
 #include "csum.h"
@@ -157,7 +158,7 @@ static uint32_t inode_seed(const struct fs *fs, uint32_t ino, const struct ext4_
 
 static int read_tree_block(struct fs *fs, uint32_t seed, uint64_t blk, uint8_t *buf)
 {
-    int rc = bdev_read(&fs->dev, blk, buf);
+    int rc = bc_read(fs, blk, buf);
 
     if (rc < 0) {
         return rc;
@@ -183,7 +184,7 @@ static int write_tree_block(struct fs *fs, uint32_t seed, uint64_t blk, uint8_t 
             return rc;
         }
     }
-    return bdev_write(&fs->dev, blk, buf);
+    return bc_write(fs, blk, buf);
 }
 
 /* Free one tree block after a failed step; a failure here is only logged. */

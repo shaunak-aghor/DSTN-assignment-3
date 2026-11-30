@@ -1,4 +1,5 @@
 #include "inode.h"
+#include "bcache.h"
 #include "blockdev.h"
 #include "byteorder.h"
 #include "csum.h"
@@ -8,6 +9,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define EXT4_S_IFMT  0xF000u
 #define EXT4_S_IFDIR 0x4000u
@@ -76,7 +78,7 @@ int inode_read(struct fs *fs, uint32_t ino, struct ext4_inode *out)
         return -ENOMEM;
     }
 
-    rc = bdev_read(&fs->dev, block, blk_buf);
+    rc = bc_read(fs, block, blk_buf);
     if (rc < 0) {
         LOG_ERR("inode: read block %u failed for inode %u: %d", block, ino, rc);
         free(blk_buf);
@@ -135,14 +137,14 @@ int inode_write(struct fs *fs, uint32_t ino, const struct ext4_inode *in)
     }
 
     /* One 4 KiB block holds 16 inodes: read it, replace this inode, write it (1.1). */
-    rc = bdev_read(&fs->dev, block, blk_buf);
+    rc = bc_read(fs, block, blk_buf);
     if (rc < 0) {
         LOG_ERR("inode: read block %u failed for inode %u: %d", block, ino, rc);
         free(blk_buf);
         return rc;
     }
     memcpy(blk_buf + offset_in_block, &tmp, sizeof(tmp));
-    rc = bdev_write(&fs->dev, block, blk_buf);
+    rc = bc_write(fs, block, blk_buf);
     free(blk_buf);
     if (rc < 0) {
         LOG_ERR("inode: write block %u failed for inode %u: %d", block, ino, rc);
@@ -161,6 +163,25 @@ uint64_t inode_size(const struct ext4_inode *inode)
     }
 
     return ((uint64_t)hi << 32) | (uint64_t)lo;
+}
+
+void inode_init_new(struct ext4_inode *inode, uint16_t mode, uint32_t uid, uint32_t gid,
+                    uint16_t links)
+{
+    uint32_t now = (uint32_t)time(NULL);
+
+    memset(inode, 0, sizeof(*inode));
+    set_le16(&inode->i_mode, mode);
+    set_le16(&inode->i_uid, (uint16_t)(uid & 0xFFFFu));
+    set_le16(&inode->l_i_uid_high, (uint16_t)(uid >> 16));
+    set_le16(&inode->i_gid, (uint16_t)(gid & 0xFFFFu));
+    set_le16(&inode->l_i_gid_high, (uint16_t)(gid >> 16));
+    set_le32(&inode->i_atime, now);
+    set_le32(&inode->i_ctime, now);
+    set_le32(&inode->i_mtime, now);
+    set_le32(&inode->i_crtime, now);
+    set_le16(&inode->i_links_count, links);
+    set_le16(&inode->i_extra_isize, 32u);
 }
 
 void inode_add_blocks(const struct fs *fs, struct ext4_inode *inode, int64_t count)

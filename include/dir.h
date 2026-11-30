@@ -2,6 +2,7 @@
 #define EXT4FUSE_DIR_H
 
 #include "common.h"
+#include "ext4_disk.h"
 
 /*
  * Callback invoked by dir_iterate() for each active entry in a directory.
@@ -39,5 +40,56 @@ int dir_iterate(struct fs *fs, uint32_t dir_ino, dir_iter_cb cb, void *arg);
  * Returns 0 on success, -ENOENT if not found, or another negative errno on error.
  */
 int dir_lookup(struct fs *fs, uint32_t dir_ino, const char *name, uint32_t *out_ino);
+
+/* Longest entry name: name_len is one byte (1.4). */
+#define DIR_NAME_MAX 255u
+
+/*
+ * Directory entry type (EXT4_FT_*) for an inode mode (S_IFREG, S_IFDIR, ...).
+ */
+uint8_t dir_file_type(uint16_t mode);
+
+/*
+ * Add the entry (name -> ino) to directory dir_ino (presentation 1.4, "Insertion in
+ * pseudocode"): reuse an unused entry or split the slack of an existing entry; if no
+ * block has room, append a new block to the directory. Updates the directory's
+ * mtime and ctime. Link counts are the caller's job.
+ *
+ * Returns 0, -EEXIST if the name exists, -ENAMETOOLONG, -EINVAL for an empty name
+ * or a name with '/', -ENOSPC, or -EIO.
+ */
+int dir_add(struct fs *fs, uint32_t dir_ino, const char *name, uint32_t ino,
+            uint8_t file_type);
+
+/*
+ * Remove the entry name from directory dir_ino (presentation 1.4, "Removal in
+ * pseudocode"): its space joins the previous entry, or, for the first entry of a
+ * block, its inode number becomes 0. Updates the directory's mtime and ctime.
+ *
+ * removed_ino: output, the inode number the entry pointed to (for the link count).
+ * Returns 0, -ENOENT, or another negative errno.
+ */
+int dir_remove(struct fs *fs, uint32_t dir_ino, const char *name, uint32_t *removed_ino);
+
+/*
+ * Give a new, empty directory its first block with "." (dir_ino) and ".." (parent_ino).
+ * dir is the directory's inode in memory with an empty extent tree; its size and
+ * i_blocks are updated here and the caller writes it.
+ * Returns 0 or a negative errno.
+ */
+int dir_init(struct fs *fs, uint32_t dir_ino, struct ext4_inode *dir, uint32_t parent_ino);
+
+/*
+ * Return 1 if directory dir_ino contains only "." and "..", 0 if it has other
+ * entries, or a negative errno.
+ */
+int dir_is_empty(struct fs *fs, uint32_t dir_ino);
+
+/*
+ * Point the ".." entry of directory dir_ino to new_parent (used by rename when a
+ * directory moves to another parent). ".." is the second entry of the first block.
+ * Returns 0 or a negative errno.
+ */
+int dir_set_dotdot(struct fs *fs, uint32_t dir_ino, uint32_t new_parent);
 
 #endif

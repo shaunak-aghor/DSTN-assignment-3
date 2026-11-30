@@ -4,11 +4,18 @@
 #include "blockdev.h"
 #include "common.h"
 #include "ext4_disk.h"
+#include "journal.h"
 
 /*
  * In-memory mount state for an ext4 filesystem instance.
  * Passed as the first argument to all metadata, allocation, file, dir, and path calls.
  */
+/* An inode that is open, and how many open files refer to it (orphan list, 2.5). */
+struct open_inode {
+    uint32_t ino;
+    uint32_t count;
+};
+
 struct fs {
     struct blockdev dev;
     struct ext4_super_block sb;
@@ -19,6 +26,10 @@ struct fs {
     uint32_t fs_seed;
     bool readonly;
     bool has_csum;
+    struct journal jnl;
+    struct open_inode *open_inodes;
+    uint32_t open_count;
+    uint32_t open_capacity;
 };
 
 /*
