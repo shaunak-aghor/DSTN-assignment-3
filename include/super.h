@@ -51,6 +51,13 @@ void sb_set_free_blocks_count(struct ext4_super_block *sb, uint64_t count);
 int sb_load(struct fs *fs);
 
 /*
+ * Find a valid sparse-super backup, restore the primary GDT and superblock, and
+ * recompute free counts from the group bitmaps. The image must be writable.
+ * Returns 0 on success or a negative errno.
+ */
+int sb_restore_from_backup(struct fs *fs);
+
+/*
  * Write fs->sb back to byte 1024 of the image, with a new checksum if metadata_csum
  * is enabled. Only the primary copy is written; backup copies are updated only by
  * mkfs, resize2fs and e2fsck (presentation 2.1).
@@ -66,6 +73,12 @@ int sb_write(struct fs *fs);
  * Returns 0 on success or a negative errno (-ENOMEM, -EIO) on failure.
  */
 int gdt_load(struct fs *fs);
+
+/*
+ * Load and verify the GDT copy following backup group backup_group's superblock.
+ * Returns 0 on success or a negative errno.
+ */
+int gdt_load_backup(struct fs *fs, uint32_t backup_group);
 
 /*
  * Free the in-memory group descriptor table in fs->gd.
@@ -122,6 +135,12 @@ bool group_has_super(uint32_t group);
  * Returns 0 on success or a negative errno.
  */
 int gd_write(struct fs *fs, uint32_t group);
+
+/*
+ * Write all verified in-memory group descriptors to the primary GDT, refreshing
+ * descriptor checksums when enabled.
+ */
+int gdt_write_all(struct fs *fs);
 
 /*
  * Return the number of blocks that the group descriptor table occupies.

@@ -224,11 +224,98 @@ static void test_sb_non_sparse_is_readonly(void)
     unlink(path);
 }
 
+static int copy_image_file(const char *source_path, const char *destination_path)
+{
+    uint8_t buffer[65536];
+    FILE *source = fopen(source_path, "rb");
+    FILE *destination = NULL;
+    size_t bytes_read = 0;
+    int result = 0;
+
+    if (source == NULL) {
+        return -1;
+    }
+    destination = fopen(destination_path, "wb");
+    if (destination == NULL) {
+        fclose(source);
+        return -1;
+    }
+
+    while ((bytes_read = fread(buffer, 1, sizeof(buffer), source)) > 0) {
+        if (fwrite(buffer, 1, bytes_read, destination) != bytes_read) {
+            result = -1;
+            break;
+        }
+    }
+    if (ferror(source)) {
+        result = -1;
+    }
+    if (fclose(source) != 0) {
+        result = -1;
+    }
+    if (fclose(destination) != 0) {
+        result = -1;
+    }
+    return result;
+}
+
+static void test_sb_restore_from_backup(void)
+{
+    char path[] = "/tmp/test_super_restore_XXXXXX";
+    char cmd[256];
+    uint8_t zeros[1024] = {0};
+    struct fs fs;
+    FILE *image = NULL;
+    uint64_t free_blocks = 0;
+    uint64_t free_inodes = 0;
+    uint32_t group = 0;
+    int fd = -1;
+    int rc = 0;
+
+    fd = mkstemp(path);
+    CHECK(fd >= 0);
+    if (fd < 0) {
+        return;
+    }
+    CHECK_EQ(close(fd), 0);
+    CHECK_EQ(copy_image_file("tests/images/base.img", path), 0);
+
+    image = fopen(path, "r+b");
+    CHECK(image != NULL);
+    if (image == NULL) {
+        unlink(path);
+        return;
+    }
+    CHECK_EQ(fseek(image, 1024L, SEEK_SET), 0);
+    CHECK_EQ(fwrite(zeros, 1, sizeof(zeros), image), sizeof(zeros));
+    CHECK_EQ(fclose(image), 0);
+
+    memset(&fs, 0, sizeof(fs));
+    rc = fs_mount(&fs, path, true);
+    CHECK_EQ(rc, 0);
+    if (rc == 0) {
+        CHECK_EQ(le16(fs.sb.s_magic), (uint16_t)EXT4_SUPER_MAGIC);
+        CHECK_EQ(le16(fs.sb.s_block_group_nr), (uint16_t)0);
+        CHECK(fs.readonly);
+        for (group = 0; group < fs.n_groups; group++) {
+            free_blocks += le16(fs.gd[group].bg_free_blocks_count_lo);
+            free_inodes += le16(fs.gd[group].bg_free_inodes_count_lo);
+        }
+        CHECK(sb_free_blocks_count(&fs.sb) == free_blocks);
+        CHECK(le32(fs.sb.s_free_inodes_count) == free_inodes);
+        fs_unmount(&fs);
+    }
+    snprintf(cmd, sizeof(cmd), "e2fsck -fn '%s' >/dev/null 2>&1", path);
+    CHECK_EQ(system(cmd), 0);
+    CHECK_EQ(unlink(path), 0);
+}
+
 int main(void)
 {
     RUN_TEST(test_sb_validation_cases);
     RUN_TEST(test_sb_block_counts);
     RUN_TEST(test_sb_base_image);
     RUN_TEST(test_sb_non_sparse_is_readonly);
+    RUN_TEST(test_sb_restore_from_backup);
     TEST_SUMMARY();
 }

@@ -23,7 +23,8 @@ struct fs {
 
 /*
  * Mount sequence (presentation 2.5): open the image, read and validate the
- * superblock, load and verify the group descriptors.
+ * superblock (restoring it from a verified backup when needed), and load and
+ * verify the group descriptors.
  * Journal recovery and orphan cleanup are added in milestone M4; until then an
  * image whose journal needs recovery is refused.
  *
