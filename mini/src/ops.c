@@ -131,7 +131,9 @@ int op_read(const char *path, char *buf, size_t size, off_t off)
         size = isize(in) - off;
     while (done < size) {
         uint64_t pos = off + done;
-        uint32_t p = bmap(in, pos / BS), o = pos % BS, n = BS - o;
+        uint32_t p = bmap(in, pos / BS);
+        uint32_t o = pos % BS;
+        uint32_t n = BS - o;
         if (n > size - done)
             n = size - done;
         if (p)
@@ -156,13 +158,19 @@ int op_write(const char *path, const char *buf, size_t size, off_t off)
     iread(ino, in);
     while (done < size) {
         uint64_t pos = off + done;
-        uint32_t lblk = pos / BS, o = pos % BS, n = BS - o;
+        uint32_t lblk = pos / BS;
+        uint32_t o = pos % BS;
+        uint32_t n = BS - o;
         uint32_t p = bmap(in, lblk);
         if (n > size - done)
             n = size - done;
         if (!p) {
             // hole here, alloc a block close to prev
-            uint32_t goal = lblk ? bmap(in, lblk - 1) + 1 : ((ino - 1) / F.ipg) * F.bpg;
+            uint32_t goal;
+            if (lblk > 0)
+                goal = bmap(in, lblk - 1) + 1;
+            else
+                goal = ((ino - 1) / F.ipg) * F.bpg;
             p = balloc(goal);
             if (!p)
                 return -ENOSPC;
@@ -367,7 +375,10 @@ int op_rename(const char *from, const char *to)
     iread(ino, in);
     /* remove existing target if there is one */
     if (old) {
-        rc = S_ISDIR(r16(in, 0)) ? op_rmdir(to) : op_unlink(to);
+        if (S_ISDIR(r16(in, 0)))
+            rc = op_rmdir(to);
+        else
+            rc = op_unlink(to);
         if (rc < 0)
             return rc;
     }
@@ -450,7 +461,11 @@ int op_utimens(const char *path, const struct timespec ts[2])
         return rc;
     iread(ino, in);
     for (int i = 0; i < 2; i++) {
-        int which = i == 0 ? ATIME : MTIME;
+        int which;
+        if (i == 0)
+            which = ATIME;
+        else
+            which = MTIME;
         if (ts[i].tv_nsec == UTIME_OMIT)
             continue;
         if (ts[i].tv_nsec == UTIME_NOW)

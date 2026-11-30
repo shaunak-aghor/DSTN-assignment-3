@@ -100,7 +100,9 @@ int dir_add(uint32_t dir, const char *name, uint32_t ino, int type)
         for (uint32_t off = 0; off < BS - 12; off += r16(buf, off + 4)) {
             uint8_t *e = buf + off;
             uint32_t rec = r16(e, 4);
-            uint32_t used = r32(e, 0) ? entry_size(e[6]) : 0;
+            uint32_t used = 0;
+            if (r32(e, 0) != 0)
+                used = entry_size(e[6]);
             if (rec - used < need)
                 continue;
             if (used) {

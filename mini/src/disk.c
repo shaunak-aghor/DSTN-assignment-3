@@ -131,8 +131,7 @@ int fs_load(const char *path, int writable)
         write_sb();
         fprintf(stderr, "superblock restored from the backup in group 1\n");
     }
-    fprintf(stderr, "superblock: magic 0xEF53 found, checksum ok, %u blocks, %u groups, %u free blocks, %u free inodes\n",
-            r32(F.sb, 4), F.groups, r32(F.sb, 12), r32(F.sb, 16));
+    fprintf(stderr, "superblock: magic 0xEF53 found, checksum ok, %u blocks, %u groups, %u free blocks, %u free inodes\n", r32(F.sb, 4), F.groups, r32(F.sb, 12), r32(F.sb, 16));
     return 0;
 }
 
@@ -242,10 +241,22 @@ void load_bitmap(uint32_t g, int inodes, uint8_t *buf)
 {
     uint8_t *d = gd(g);
     uint32_t first = g * F.bpg;
-    uint32_t nbits = inodes ? F.ipg : group_blocks(g);
+    uint32_t nbits;
+    uint16_t uninit_flag;
+    uint32_t bm_blk;
 
-    if (!(r16(d, 18) & (inodes ? 1 : 2))) {
-        mread(r32(d, inodes ? 4 : 0), buf);
+    if (inodes) {
+        nbits = F.ipg;
+        uninit_flag = 1;
+        bm_blk = r32(d, 4);
+    } else {
+        nbits = group_blocks(g);
+        uninit_flag = 2;
+        bm_blk = r32(d, 0);
+    }
+
+    if (!(r16(d, 18) & uninit_flag)) {
+        mread(bm_blk, buf);
         return;
     }
     memset(buf, 0, BS);
@@ -268,11 +279,26 @@ void load_bitmap(uint32_t g, int inodes, uint8_t *buf)
 static void store_bitmap(uint32_t g, int inodes, uint8_t *buf)
 {
     uint8_t *d = gd(g);
-    uint32_t len = (inodes ? F.ipg : F.bpg) / 8;
+    uint32_t len;
+    uint32_t bm_blk;
+    int csum_off;
+    uint16_t uninit_flag;
 
-    mwrite(r32(d, inodes ? 4 : 0), buf);
-    w16(d, inodes ? 26 : 24, crc32c(F.seed, buf, len) & 0xFFFF);
-    w16(d, 18, r16(d, 18) & ~(inodes ? 1 : 2));
+    if (inodes) {
+        len = F.ipg / 8;
+        bm_blk = r32(d, 4);
+        csum_off = 26;
+        uninit_flag = 1;
+    } else {
+        len = F.bpg / 8;
+        bm_blk = r32(d, 0);
+        csum_off = 24;
+        uninit_flag = 2;
+    }
+
+    mwrite(bm_blk, buf);
+    w16(d, csum_off, crc32c(F.seed, buf, len) & 0xFFFF);
+    w16(d, 18, r16(d, 18) & ~uninit_flag);
 }
 
 // allcoate a free block starting near goal, 0 if full
@@ -286,8 +312,11 @@ uint32_t balloc(uint32_t goal)
     for (uint32_t k = 0; k < F.groups; k++) {
         uint32_t g = (g0 + k) % F.groups;
         uint32_t n = group_blocks(g);
-        uint32_t start = k == 0 ? goal % F.bpg : 0;
+        uint32_t start = 0;
         uint8_t *d = gd(g);
+
+        if (k == 0)
+            start = goal % F.bpg;
 
         if (r16(d, 12) == 0)
             continue;
@@ -432,7 +461,9 @@ void ext_truncate(uint8_t *in, uint32_t nblocks)
 
     for (int i = 0; i < n; i++) {
         uint8_t *e = h + 12 + 12 * i;
-        uint32_t start = r32(e, 0), len = r16(e, 4), cut = 0;
+        uint32_t start = r32(e, 0);
+        uint32_t len = r16(e, 4);
+        uint32_t cut = 0;
 
         if (start >= nblocks)
             cut = len;

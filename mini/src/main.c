@@ -19,8 +19,15 @@ static int report(int rc, const char *what, const char *path)
     return rc;
 }
 
-static uid_t caller_uid(void) { return fuse_get_context()->uid; }
-static gid_t caller_gid(void) { return fuse_get_context()->gid; }
+static uid_t caller_uid(void)
+{
+    return fuse_get_context()->uid;
+}
+
+static gid_t caller_gid(void)
+{
+    return fuse_get_context()->gid;
+}
 
 static int x_getattr(const char *path, struct stat *st, struct fuse_file_info *fi)
 {
@@ -100,8 +107,15 @@ static int x_mkdir(const char *path, mode_t mode)
     return report(fs_done(op_mkdir(path, mode, caller_uid(), caller_gid())), "create directory", path);
 }
 
-static int x_unlink(const char *path) { return report(fs_done(op_unlink(path)), "remove file", path); }
-static int x_rmdir(const char *path) { return report(fs_done(op_rmdir(path)), "remove directory", path); }
+static int x_unlink(const char *path)
+{
+    return report(fs_done(op_unlink(path)), "remove file", path);
+}
+
+static int x_rmdir(const char *path)
+{
+    return report(fs_done(op_rmdir(path)), "remove directory", path);
+}
 
 static int x_link(const char *from, const char *to)
 {

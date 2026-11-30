@@ -72,8 +72,11 @@ static int recover(void)
 {
     uint8_t desc[BS], buf[BS];
     uint32_t homes[MAX_TX];
-    uint32_t start = rb32(F.jsb, 28), seq = rb32(F.jsb, 24);
-    uint32_t n = 0, off = 12, flags = 0;
+    uint32_t start = rb32(F.jsb, 28);
+    uint32_t seq = rb32(F.jsb, 24);
+    uint32_t n = 0;
+    uint32_t off = 12;
+    uint32_t flags = 0;
     int done = 0;
 
     if (start == 0) {
@@ -87,7 +90,10 @@ static int recover(void)
         while (!(flags & 8) && n < MAX_TX) {
             homes[n] = rb32(desc, off);
             flags = rb32(desc, off + 4);
-            off += (flags & 2) ? 16 : 32;
+            if (flags & 2)
+                off += 16;
+            else
+                off += 32;
             n++;
         }
         // only replay if matching commit block exists
@@ -136,7 +142,9 @@ int jnl_open(void)
 static int commit(void)
 {
     uint8_t blk0[BS], desc[BS], cblk[BS];
-    uint32_t pos = F.jfirst, off = 12, seq = __builtin_bswap32(F.tid);
+    uint32_t pos = F.jfirst;
+    uint32_t off = 12;
+    uint32_t seq = __builtin_bswap32(F.tid);
     int n;
 
     if (F.ntx == 0)
@@ -159,9 +167,15 @@ static int commit(void)
     // write descriptor block and logged copies of metadata
     header(desc, 1);
     for (int i = 0; i < n; i++) {
-        uint32_t crc = crc32c(crc32c(F.jseed, &seq, 4), F.txdata[i], BS);
+        uint32_t tag_seed = crc32c(F.jseed, &seq, 4);
+        uint32_t crc = crc32c(tag_seed, F.txdata[i], BS);
+        uint32_t tflags = 0;
+        if (i > 0)
+            tflags |= 2;
+        if (i == n - 1)
+            tflags |= 8;
         wb32(desc, off, F.txblk[i]);
-        wb32(desc, off + 4, (i ? 2 : 0) | (i == n - 1 ? 8 : 0));
+        wb32(desc, off + 4, tflags);
         wb32(desc, off + 12, crc);
         off += 16;
         if (i == 0) {
@@ -205,5 +219,7 @@ int fs_done(int rc)
         return rc;
     }
     int c = commit();
-    return c < 0 ? c : rc;
+    if (c < 0)
+        return c;
+    return rc;
 }
