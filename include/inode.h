@@ -32,6 +32,14 @@ int inode_write(struct fs *fs, uint32_t ino, const struct ext4_inode *in);
 uint64_t inode_size(const struct ext4_inode *inode);
 
 /*
+ * Fill a new inode in memory: all zero, then mode (type and permissions), owner,
+ * the four times set to now, the link count, and i_extra_isize 32 (as mkfs.ext4).
+ * The caller adds an extent tree or fast-symlink data and writes the inode.
+ */
+void inode_init_new(struct ext4_inode *inode, uint16_t mode, uint32_t uid, uint32_t gid,
+                    uint16_t links);
+
+/*
  * Add count file system blocks (may be negative) to i_blocks, which counts
  * 512-byte units: one 4 KiB block adds 8 (presentation 1.3, "Writing"). An inode
  * with EXT4_HUGE_FILE_FL counts file system blocks instead: one block adds 1.

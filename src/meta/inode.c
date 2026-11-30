@@ -8,6 +8,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define EXT4_S_IFMT  0xF000u
 #define EXT4_S_IFDIR 0x4000u
@@ -161,6 +162,25 @@ uint64_t inode_size(const struct ext4_inode *inode)
     }
 
     return ((uint64_t)hi << 32) | (uint64_t)lo;
+}
+
+void inode_init_new(struct ext4_inode *inode, uint16_t mode, uint32_t uid, uint32_t gid,
+                    uint16_t links)
+{
+    uint32_t now = (uint32_t)time(NULL);
+
+    memset(inode, 0, sizeof(*inode));
+    set_le16(&inode->i_mode, mode);
+    set_le16(&inode->i_uid, (uint16_t)(uid & 0xFFFFu));
+    set_le16(&inode->l_i_uid_high, (uint16_t)(uid >> 16));
+    set_le16(&inode->i_gid, (uint16_t)(gid & 0xFFFFu));
+    set_le16(&inode->l_i_gid_high, (uint16_t)(gid >> 16));
+    set_le32(&inode->i_atime, now);
+    set_le32(&inode->i_ctime, now);
+    set_le32(&inode->i_mtime, now);
+    set_le32(&inode->i_crtime, now);
+    set_le16(&inode->i_links_count, links);
+    set_le16(&inode->i_extra_isize, 32u);
 }
 
 void inode_add_blocks(const struct fs *fs, struct ext4_inode *inode, int64_t count)

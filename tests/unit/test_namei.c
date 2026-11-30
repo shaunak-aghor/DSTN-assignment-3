@@ -200,8 +200,19 @@ static void test_namei_against_debugfs(void)
     unlink(img_path);
 }
 
+static void test_trailing_slash(void)
+{
+    CHECK(namei_has_trailing_slash("docs/"));
+    CHECK(namei_has_trailing_slash("/a/lnk//"));
+    CHECK(!namei_has_trailing_slash("/a/b"));
+    CHECK(!namei_has_trailing_slash("/"));
+    CHECK(!namei_has_trailing_slash("//"));
+    CHECK(!namei_has_trailing_slash(""));
+}
+
 int main(void)
 {
+    RUN_TEST(test_trailing_slash);
     RUN_TEST(test_namei_against_debugfs);
     TEST_SUMMARY();
 }

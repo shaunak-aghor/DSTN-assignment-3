@@ -18,30 +18,14 @@
 #include <string.h>
 #include <time.h>
 
-/* Bytes used in the extra inode area by our inodes (as mkfs.ext4 does). */
-#define NEW_EXTRA_ISIZE 32u
-
 /* A directory with this many links cannot get another subdirectory (1.4). */
 #define MAX_LINKS 65000u
 
-/* Fill a new inode: type and permissions, owner, times, link count, extent tree. */
+/* A new inode owned by the caller, with an empty extent tree. */
 static void init_new_inode(struct ext4_inode *inode, uint32_t mode, const struct fs_caller *who,
                            uint16_t links)
 {
-    uint32_t now = (uint32_t)time(NULL);
-
-    memset(inode, 0, sizeof(*inode));
-    set_le16(&inode->i_mode, (uint16_t)mode);
-    set_le16(&inode->i_uid, (uint16_t)(who->uid & 0xFFFFu));
-    set_le16(&inode->l_i_uid_high, (uint16_t)(who->uid >> 16));
-    set_le16(&inode->i_gid, (uint16_t)(who->gid & 0xFFFFu));
-    set_le16(&inode->l_i_gid_high, (uint16_t)(who->gid >> 16));
-    set_le32(&inode->i_atime, now);
-    set_le32(&inode->i_ctime, now);
-    set_le32(&inode->i_mtime, now);
-    set_le32(&inode->i_crtime, now);
-    set_le16(&inode->i_links_count, links);
-    set_le16(&inode->i_extra_isize, (uint16_t)NEW_EXTRA_ISIZE);
+    inode_init_new(inode, (uint16_t)mode, who->uid, who->gid, links);
     ext_init_root(inode);
 }
 
@@ -279,4 +263,15 @@ int fs_truncate(struct fs *fs, uint32_t ino, off_t size)
         return -EINVAL;
     }
     return file_truncate(fs, ino, (uint64_t)size);
+}
+
+int fs_link(struct fs *fs, const char *existing_path, const char *new_path)
+{
+    return do_link(fs, existing_path, new_path);
+}
+
+int fs_symlink(struct fs *fs, const char *target, const char *link_path,
+               const struct fs_caller *who)
+{
+    return do_symlink(fs, target, link_path, who->uid, who->gid);
 }
