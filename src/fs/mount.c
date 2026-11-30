@@ -120,7 +120,10 @@ static int cleanup_orphans(struct fs *fs)
     if (fs->readonly || le32(fs->sb.s_last_orphan) == 0u) {
         return 0;
     }
-    jnl_begin(fs);
+    rc = jnl_begin(fs);
+    if (rc < 0) {
+        return rc;
+    }
     rc = orphan_cleanup(fs, &count);
     if (rc < 0) {
         jnl_abort(fs);

@@ -562,7 +562,10 @@ int fs_release(struct fs *fs, uint32_t ino)
     }
 
     /* The last close of an unlinked file: take it off the orphan list and free it. */
-    jnl_begin(fs);
+    rc = jnl_begin(fs);
+    if (rc < 0) {
+        return rc;
+    }
     rc = orphan_del(fs, ino);
     if (rc == 0) {
         rc = file_release(fs, ino, false);

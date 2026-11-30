@@ -112,7 +112,7 @@ static void test_list_order(void)
     CHECK_EQ(fs_create(&fs, "/c", 0644u, &who, &c), 0);
 
     /* Each new orphan goes to the head; i_dtime links to the next one. */
-    jnl_begin(&fs);
+    CHECK_EQ(jnl_begin(&fs), 0);
     CHECK_EQ(orphan_add(&fs, a), 0);
     CHECK_EQ(orphan_add(&fs, b), 0);
     CHECK_EQ(orphan_add(&fs, c), 0);
