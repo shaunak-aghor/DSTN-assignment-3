@@ -16,11 +16,13 @@
 static const char *const fixed_options[] = {"-s", "-o", "default_permissions"};
 #define FIXED_OPTION_COUNT 3
 static const char *const readonly_options[] = {"-o", "ro"};
-#define READONLY_OPTION_COUNT 2
+static const char *const readwrite_options[] = {"-o", "rw"};
+#define MODE_OPTION_COUNT 2
 
 /*
  * Look through one comma-separated option list. "ro" sets *readonly, "rw" clears it,
- * so the last one wins, as in libfuse. A comma after a backslash does not split.
+ * so the last one wins, as in libfuse. A backslash escapes the next character, so
+ * "\\," does not split and "r\\o" is read as "ro".
  */
 static void scan_option_list(const char *options, bool *readonly)
 {
@@ -33,10 +35,9 @@ static void scan_option_list(const char *options, bool *readonly)
         char c = options[i];
 
         if (c == '\\' && options[i + 1] != '\0') {
-            if (len + 2u < sizeof(opt)) {
-                opt[len] = c;
-                opt[len + 1u] = options[i + 1];
-                len += 2u;
+            if (len + 1u < sizeof(opt)) {
+                opt[len] = options[i + 1];
+                len++;
             }
             i += 2u;
             continue;
@@ -114,10 +115,12 @@ int main(int argc, char *argv[])
     }
 
     /*
-     * Build [prog, MOUNTPOINT, user options, fixed options]; IMAGE is not passed to FUSE.
-     * The fixed options come last, so a user "-o rw" cannot undo a forced "-o ro".
+     * Build [prog, MOUNTPOINT, user options, fixed options, mode]; IMAGE is not passed
+     * to FUSE. "-r" is not forwarded: libfuse would apply it after a grouped "-o rw".
+     * One "-o ro" or "-o rw" comes last and matches how the image was opened, so the
+     * kernel mount and fs.readonly always agree.
      */
-    fuse_argc = argc - 1 + FIXED_OPTION_COUNT + READONLY_OPTION_COUNT;
+    fuse_argc = argc - 1 + FIXED_OPTION_COUNT + MODE_OPTION_COUNT;
     fuse_argv = calloc((size_t)fuse_argc + 1u, sizeof(char *));
     if (fuse_argv == NULL) {
         fs_unmount(&fs);
@@ -127,6 +130,9 @@ int main(int argc, char *argv[])
     fuse_argv[out] = argv[0];
     out++;
     for (i = 2; i < argc; i++) {
+        if (strcmp(argv[i], "-r") == 0) {
+            continue;
+        }
         fuse_argv[out] = argv[i];
         out++;
     }
@@ -135,11 +141,13 @@ int main(int argc, char *argv[])
         fuse_argv[out] = (char *)fixed_options[i];
         out++;
     }
-    if (fs.readonly) {
-        for (i = 0; i < READONLY_OPTION_COUNT; i++) {
+    for (i = 0; i < MODE_OPTION_COUNT; i++) {
+        if (fs.readonly) {
             fuse_argv[out] = (char *)readonly_options[i];
-            out++;
+        } else {
+            fuse_argv[out] = (char *)readwrite_options[i];
         }
+        out++;
     }
     fuse_argc = out;
 
