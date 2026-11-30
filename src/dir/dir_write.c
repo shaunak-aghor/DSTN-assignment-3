@@ -147,7 +147,8 @@ static int add_in_block(uint8_t *buf, uint32_t limit, const char *name, uint32_t
     uint32_t need = needed((uint32_t)strlen(name));
     uint32_t off = 0;
 
-    while (off < limit) {
+    /* A whole 8-byte header must remain before it is read. */
+    while (off + DIRENT_HEADER_SIZE <= limit) {
         uint32_t e_ino = le32_at(buf + off);
         uint32_t rec_len = le16_at(buf + off + 4u);
         uint32_t name_len = buf[off + 6u];
@@ -194,24 +195,30 @@ static int add_new_block(struct fs *fs, uint32_t dir_ino, struct ext4_inode *dir
         }
         goal = goal + 1u;
     }
-    rc = balloc(fs, goal, 1u, &blk, &got);
-    if (rc < 0) {
-        return rc;
-    }
-    rc = ext_insert(fs, dir_ino, dir, nblocks, 1u, blk);
-    if (rc < 0) {
-        bfree(fs, blk, 1u);
-        return rc;
-    }
-
+    /* Buffer first, then block, then its content, and only then the mapping: every
+     * failure before ext_insert can simply give the block back. */
     buf = calloc(1, fs->block_size);
     if (buf == NULL) {
         return -ENOMEM;
     }
+    rc = balloc(fs, goal, 1u, &blk, &got);
+    if (rc < 0) {
+        free(buf);
+        return rc;
+    }
     put_entry(buf, 0, ino, usable_size(fs), name, file_type);
     rc = write_dir_block(fs, seed, blk, buf);
     free(buf);
+    if (rc == 0) {
+        rc = ext_insert(fs, dir_ino, dir, nblocks, 1u, blk);
+    }
     if (rc < 0) {
+        int frc = bfree(fs, blk, 1u);
+
+        if (frc < 0) {
+            LOG_ERR("dir: new block %llu stays allocated after an error: %d",
+                    (unsigned long long)blk, frc);
+        }
         return rc;
     }
 
@@ -327,7 +334,8 @@ static int remove_in_block(uint8_t *buf, uint32_t limit, const char *name, uint3
     uint32_t prev_off = 0;
     bool have_prev = false;
 
-    while (off < limit) {
+    /* A whole 8-byte header must remain before it is read. */
+    while (off + DIRENT_HEADER_SIZE <= limit) {
         uint32_t e_ino = le32_at(buf + off);
         uint32_t rec_len = le16_at(buf + off + 4u);
         uint32_t e_name_len = buf[off + 6u];
@@ -468,11 +476,13 @@ static int count_other_entries(uint32_t ino, uint8_t file_type, const char *name
                                size_t name_len, void *arg)
 {
     uint32_t *count = (uint32_t *)arg;
+    bool is_dot = name_len == 1u && name[0] == '.';
+    bool is_dotdot = name_len == 2u && name[0] == '.' && name[1] == '.';
 
     (void)ino;
     (void)file_type;
-    (void)name_len;
-    if (strcmp(name, ".") != 0 && strcmp(name, "..") != 0) {
+    /* Compare by length: on disk a name can contain a NUL byte. */
+    if (!is_dot && !is_dotdot) {
         *count = *count + 1u;
         /* One other entry is enough to know the answer. */
         return 1;
