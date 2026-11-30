@@ -59,8 +59,9 @@ static int x_readdir(const char *path, void *buf, fuse_fill_dir_t filler, off_t 
     (void)off;
     (void)fi;
     (void)flags;
-    if (rc < 0)
+    if (rc < 0) {
         return rc;
+    }
     return dir_iter(ino, fill_cb, &f);
 }
 
@@ -68,8 +69,9 @@ static int x_open(const char *path, struct fuse_file_info *fi)
 {
     uint32_t ino;
 
-    if (fi->flags & O_TRUNC)
+    if (fi->flags & O_TRUNC) {
         return report(fs_done(op_truncate(path, 0)), "open and empty file", path);
+    }
     return report(resolve(path, &ino), "open file", path);
 }
 
@@ -78,8 +80,9 @@ static int x_read(const char *path, char *buf, size_t size, off_t off, struct fu
     int rc = op_read(path, buf, size, off);
 
     (void)fi;
-    if (rc >= 0)
+    if (rc >= 0) {
         fprintf(stderr, "read %d bytes from %s at offset %lld\n", rc, path, (long long)off);
+    }
     return rc;
 }
 
@@ -89,10 +92,11 @@ static int x_write(const char *path, const char *buf, size_t size, off_t off,
     int rc = fs_done(op_write(path, buf, size, off));
 
     (void)fi;
-    if (rc >= 0)
+    if (rc >= 0) {
         fprintf(stderr, "write %d bytes to %s at offset %lld\n", rc, path, (long long)off);
-    else
+    } else {
         report(rc, "write to", path);
+    }
     return rc;
 }
 
@@ -125,8 +129,9 @@ static int x_link(const char *from, const char *to)
 
 static int x_rename(const char *from, const char *to, unsigned int flags)
 {
-    if (flags)
+    if (flags) {
         return -EINVAL;
+    }
     fprintf(stderr, "rename %s -> %s\n", from, to);
     return report(fs_done(op_rename(from, to)), "rename", from);
 }
@@ -229,16 +234,19 @@ int main(int argc, char *argv[])
         fprintf(stderr, "usage: %s IMAGE MOUNTPOINT [FUSE options]\n", argv[0]);
         return 2;
     }
+
     if (fs_open(argv[1]) < 0) {
         fprintf(stderr, "cannot mount %s\n", argv[1]);
         return 1;
     }
 
     args[n++] = argv[0];
-    for (int i = 2; i < argc; i++)
+    for (int i = 2; i < argc; i++) {
         args[n++] = argv[i];
+    }
     args[n++] = "-s";
     args[n++] = "-o";
     args[n++] = "default_permissions";
+
     return fuse_main(n, args, &ops, NULL);
 }

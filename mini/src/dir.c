@@ -47,15 +47,18 @@ int dir_iter(uint32_t dir, dir_cb cb, void *arg)
         mread(bmap(in, b), buf);
         for (uint32_t off = 0; off < BS - 12; off += r16(buf, off + 4)) {
             uint8_t *e = buf + off;
-            if (r16(e, 4) < 8)
+            if (r16(e, 4) < 8) {
                 return -EIO;
-            if (r32(e, 0) == 0)
+            }
+            if (r32(e, 0) == 0) {
                 continue;
+            }
             memcpy(name, e + 8, e[6]);
             name[e[6]] = '\0';
             int rc = cb(name, r32(e, 0), arg);
-            if (rc)
+            if (rc) {
                 return rc;
+            }
         }
     }
     return 0;
@@ -70,8 +73,9 @@ static int find_cb(const char *name, uint32_t ino, void *arg)
 {
     struct find *f = arg;
 
-    if (strcmp(name, f->name) != 0)
+    if (strcmp(name, f->name) != 0) {
         return 0;
+    }
     f->ino = ino;
     return 1;
 }
@@ -94,17 +98,22 @@ int dir_add(uint32_t dir, const char *name, uint32_t ino, int type)
 
     iread(dir, in);
     nb = isize(in) / BS;
+
     for (uint32_t b = 0; b < nb; b++) {
         p = bmap(in, b);
         mread(p, buf);
+
         for (uint32_t off = 0; off < BS - 12; off += r16(buf, off + 4)) {
             uint8_t *e = buf + off;
             uint32_t rec = r16(e, 4);
             uint32_t used = 0;
-            if (r32(e, 0) != 0)
+
+            if (r32(e, 0) != 0) {
                 used = entry_size(e[6]);
-            if (rec - used < need)
+            }
+            if (rec - used < need) {
                 continue;
+            }
             if (used) {
                 w16(e, 4, used);
                 e += used;
@@ -113,13 +122,18 @@ int dir_add(uint32_t dir, const char *name, uint32_t ino, int type)
             return dir_write(dir, p, buf);
         }
     }
+
     p = balloc(bmap(in, nb - 1));
-    if (!p)
+    if (!p) {
         return -ENOSPC;
-    if (ext_add(dir, in, nb, p) < 0)
+    }
+    if (ext_add(dir, in, nb, p) < 0) {
         return -EFBIG;
+    }
+
     set_isize(in, (uint64_t)(nb + 1) * BS);
     iwrite(dir, in);
+
     memset(buf, 0, BS);
     put_entry(buf, ino, BS - 12, name, type);
     return dir_write(dir, p, buf);
@@ -139,10 +153,11 @@ int dir_remove(uint32_t dir, const char *name)
         for (uint32_t off = 0; off < BS - 12; off += r16(buf, off + 4)) {
             uint8_t *e = buf + off;
             if (r32(e, 0) && e[6] == len && memcmp(e + 8, name, len) == 0) {
-                if (prev)
+                if (prev) {
                     w16(prev, 4, r16(prev, 4) + r16(e, 4));
-                else
+                } else {
                     w32(e, 0, 0);
+                }
                 return dir_write(dir, p, buf);
             }
             prev = e;
@@ -159,11 +174,14 @@ int dir_init(uint32_t dir, uint32_t parent)
 
     iread(dir, in);
     p = balloc(((dir - 1) / F.ipg) * F.bpg);
-    if (!p)
+    if (!p) {
         return -ENOSPC;
+    }
+
     ext_add(dir, in, 0, p);
     set_isize(in, BS);
     iwrite(dir, in);
+
     memset(buf, 0, BS);
     put_entry(buf, dir, 12, ".", 2);
     put_entry(buf + 12, parent, BS - 24, "..", 2);
@@ -194,8 +212,9 @@ int resolve(const char *path, uint32_t *ino)
     buf[sizeof(buf) - 1] = '\0';
     for (char *t = strtok_r(buf, "/", &save); t; t = strtok_r(NULL, "/", &save)) {
         cur = dir_lookup(cur, t);
-        if (!cur)
+        if (!cur) {
             return -ENOENT;
+        }
     }
     *ino = cur;
     return 0;
@@ -209,13 +228,19 @@ int resolve_parent(const char *path, uint32_t *dir, char *name)
 
     strncpy(buf, path, sizeof(buf) - 1);
     buf[sizeof(buf) - 1] = '\0';
+
     slash = strrchr(buf, '/');
-    if (!slash || slash[1] == '\0')
+    if (!slash || slash[1] == '\0') {
         return -EINVAL;
+    }
+
     strncpy(name, slash + 1, 255);
     name[255] = '\0';
-    if (slash == buf)
+
+    if (slash == buf) {
         return resolve("/", dir);
+    }
+
     *slash = '\0';
     return resolve(buf, dir);
 }

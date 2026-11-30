@@ -15,8 +15,9 @@ uint32_t crc32c(uint32_t crc, const void *buf, size_t len)
 
     for (size_t i = 0; i < len; i++) {
         crc ^= p[i];
-        for (int k = 0; k < 8; k++)
+        for (int k = 0; k < 8; k++) {
             crc = (crc >> 1) ^ (0x82F63B78u & (0u - (crc & 1u)));
+        }
     }
     return crc;
 }
@@ -24,16 +25,18 @@ uint32_t crc32c(uint32_t crc, const void *buf, size_t len)
 /* read 1 block from image */
 int bread(uint32_t blk, void *buf)
 {
-    if (pread(F.fd, buf, BS, (off_t)blk * BS) != BS)
+    if (pread(F.fd, buf, BS, (off_t)blk * BS) != BS) {
         return -EIO;
+    }
     return 0;
 }
 
 /* write 1 block to image */
 int bwrite(uint32_t blk, const void *buf)
 {
-    if (pwrite(F.fd, buf, BS, (off_t)blk * BS) != BS)
+    if (pwrite(F.fd, buf, BS, (off_t)blk * BS) != BS) {
         return -EIO;
+    }
     return 0;
 }
 
@@ -72,8 +75,9 @@ static int restore_sb(void)
     uint32_t sizes[3] = {8192, 16384, 32768};
 
     for (int i = 0; i < 3; i++) {
-        if (pread(F.fd, F.sb, 1024, (off_t)sizes[i] * BS) != 1024)
+        if (pread(F.fd, F.sb, 1024, (off_t)sizes[i] * BS) != 1024) {
             continue;
+        }
         if (sb_ok(F.sb) && r16(F.sb, 90) == 1) {
             w16(F.sb, 90, 0);
             return 1;
@@ -85,16 +89,18 @@ static int restore_sb(void)
 // reload superblock and GDT from disk
 void reload_meta(void)
 {
-    if (pread(F.fd, F.sb, 1024, 1024) != 1024)
+    if (pread(F.fd, F.sb, 1024, 1024) != 1024) {
         return;
+    }
     bread(1, F.gdt);
 }
 
 static void write_sb(void)
 {
     sb_csum();
-    if (pwrite(F.fd, F.sb, 1024, 1024) != 1024)
+    if (pwrite(F.fd, F.sb, 1024, 1024) != 1024) {
         return;
+    }
     fsync(F.fd);
 }
 
@@ -104,21 +110,27 @@ int fs_load(const char *path, int writable)
     int restored = 0;
 
     F.fd = open(path, writable ? O_RDWR : O_RDONLY);
-    if (F.fd < 0)
+    if (F.fd < 0) {
         return -errno;
-    if (pread(F.fd, F.sb, 1024, 1024) != 1024)
+    }
+
+    if (pread(F.fd, F.sb, 1024, 1024) != 1024) {
         return -EIO;
+    }
     if (!sb_ok(F.sb)) {
         fprintf(stderr, "superblock: bad magic number or checksum, looking for a backup\n");
-        if (!writable || !restore_sb())
+        if (!writable || !restore_sb()) {
             return -EIO;
+        }
         restored = 1;
     }
+
     F.bpg = r32(F.sb, 32);
     F.ipg = r32(F.sb, 40);
     F.groups = (r32(F.sb, 4) + F.bpg - 1) / F.bpg;
     F.seed = crc32c(~0u, F.sb + 104, 16);
     bread(1, F.gdt);
+
     if (restored) {
         // backups free counts might be stale so recompute from GDT
         uint32_t blocks = 0, inodes = 0;
@@ -131,6 +143,7 @@ int fs_load(const char *path, int writable)
         write_sb();
         fprintf(stderr, "superblock restored from the backup in group 1\n");
     }
+
     fprintf(stderr, "superblock: magic 0xEF53 found, checksum ok, %u blocks, %u groups, %u free blocks, %u free inodes\n", r32(F.sb, 4), F.groups, r32(F.sb, 12), r32(F.sb, 16));
     return 0;
 }
@@ -140,11 +153,15 @@ int fs_open(const char *path)
 {
     int rc = fs_load(path, 1);
 
-    if (rc < 0)
+    if (rc < 0) {
         return rc;
+    }
+
     rc = jnl_open();
-    if (rc < 0)
+    if (rc < 0) {
         return rc;
+    }
+
     w32(F.sb, 96, r32(F.sb, 96) | 0x4);
     write_sb();
     fprintf(stderr, "mount: ready\n");
@@ -186,8 +203,9 @@ int iread(uint32_t ino, uint8_t *in)
     uint32_t b, off;
 
     ipos(ino, &b, &off);
-    if (mread(b, blk) < 0)
+    if (mread(b, blk) < 0) {
         return -EIO;
+    }
     memcpy(in, blk + off, ISIZE);
     return 0;
 }
@@ -203,6 +221,7 @@ int iwrite(uint32_t ino, uint8_t *in)
     crc = crc32c(inode_seed(ino, in), in, ISIZE);
     w16(in, 0x7C, crc & 0xFFFF);
     w16(in, 0x82, crc >> 16);
+
     ipos(ino, &b, &off);
     mread(b, blk);
     memcpy(blk + off, in, ISIZE);
@@ -213,8 +232,9 @@ static int is_power(uint32_t g, uint32_t base)
 {
     uint32_t p = base;
 
-    while (p < g)
+    while (p < g) {
         p *= base;
+    }
     return p == g;
 }
 
@@ -259,6 +279,7 @@ void load_bitmap(uint32_t g, int inodes, uint8_t *buf)
         mread(bm_blk, buf);
         return;
     }
+
     memset(buf, 0, BS);
     if (!inodes) {
         // mark sb backup, gdt, bitmaps and inode table blocks used
@@ -268,11 +289,14 @@ void load_bitmap(uint32_t g, int inodes, uint8_t *buf)
         }
         set_bit(buf, r32(d, 0) - first);
         set_bit(buf, r32(d, 4) - first);
-        for (uint32_t i = 0; i < F.ipg * ISIZE / BS; i++)
+        for (uint32_t i = 0; i < F.ipg * ISIZE / BS; i++) {
             set_bit(buf, r32(d, 8) - first + i);
+        }
     }
-    for (uint32_t i = nbits; i < BS * 8; i++)
+
+    for (uint32_t i = nbits; i < BS * 8; i++) {
         set_bit(buf, i);
+    }
 }
 
 // write bitmap back, update csum and clear UNINIT
@@ -307,24 +331,30 @@ uint32_t balloc(uint32_t goal)
     uint8_t buf[BS];
     uint32_t g0 = goal / F.bpg;
 
-    if (g0 >= F.groups)
+    if (g0 >= F.groups) {
         g0 = 0;
+    }
+
     for (uint32_t k = 0; k < F.groups; k++) {
         uint32_t g = (g0 + k) % F.groups;
         uint32_t n = group_blocks(g);
         uint32_t start = 0;
         uint8_t *d = gd(g);
 
-        if (k == 0)
+        if (k == 0) {
             start = goal % F.bpg;
-
-        if (r16(d, 12) == 0)
+        }
+        if (r16(d, 12) == 0) {
             continue;
+        }
+
         load_bitmap(g, 0, buf);
         for (uint32_t i = 0; i < n; i++) {
             uint32_t b = (start + i) % n;
-            if (buf[b / 8] & (1u << (b % 8)))
+            if (buf[b / 8] & (1u << (b % 8))) {
                 continue;
+            }
+
             set_bit(buf, b);
             store_bitmap(g, 0, buf);
             w16(d, 12, r16(d, 12) - 1);
@@ -360,21 +390,25 @@ uint32_t ialloc(int is_dir)
     for (uint32_t g = 0; g < F.groups; g++) {
         uint8_t *d = gd(g);
 
-        if (r16(d, 14) == 0)
+        if (r16(d, 14) == 0) {
             continue;
+        }
         load_bitmap(g, 1, buf);
         for (uint32_t i = 0; i < F.ipg; i++) {
-            if (buf[i / 8] & (1u << (i % 8)))
+            if (buf[i / 8] & (1u << (i % 8))) {
                 continue;
+            }
             set_bit(buf, i);
             store_bitmap(g, 1, buf);
             w16(d, 14, r16(d, 14) - 1);
             w32(F.sb, 16, r32(F.sb, 16) - 1);
-            if (is_dir)
+            if (is_dir) {
                 w16(d, 16, r16(d, 16) + 1);
+            }
             // bump unused inodes count
-            if (i >= F.ipg - r16(d, 28))
+            if (i >= F.ipg - r16(d, 28)) {
                 w16(d, 28, F.ipg - i - 1);
+            }
             return g * F.ipg + i + 1;
         }
     }
@@ -394,8 +428,9 @@ void ifree(uint32_t ino, int is_dir)
     store_bitmap(g, 1, buf);
     w16(d, 14, r16(d, 14) + 1);
     w32(F.sb, 16, r32(F.sb, 16) + 1);
-    if (is_dir)
+    if (is_dir) {
         w16(d, 16, r16(d, 16) - 1);
+    }
 }
 
 uint64_t isize(const uint8_t *in)
@@ -417,8 +452,9 @@ static uint32_t leaf_bmap(const uint8_t *h, uint32_t lblk)
     for (int i = 0; i < r16(h, 2); i++) {
         const uint8_t *e = h + 12 + 12 * i;
         uint32_t start = r32(e, 0);
-        if (lblk >= start && lblk < start + r16(e, 4))
+        if (lblk >= start && lblk < start + r16(e, 4)) {
             return r32(e, 8) + (lblk - start);
+        }
     }
     return 0;
 }
@@ -429,8 +465,9 @@ static int find_idx(const uint8_t *h, uint32_t lblk)
     int k = 0;
 
     for (int i = 0; i < n; i++) {
-        if (r32(h + 12 + 12 * i, 0) <= lblk)
+        if (r32(h + 12 + 12 * i, 0) <= lblk) {
             k = i;
+        }
     }
     return k;
 }
@@ -451,13 +488,17 @@ uint32_t bmap(const uint8_t *in, uint32_t lblk)
     uint8_t buf[BS];
     int k;
 
-    if (r16(h, 6) == 0)
+    if (r16(h, 6) == 0) {
         return leaf_bmap(h, lblk);
-    if (r16(h, 6) != 1 || r16(h, 2) == 0 || lblk < r32(h + 12, 0))
+    }
+    if (r16(h, 6) != 1 || r16(h, 2) == 0 || lblk < r32(h + 12, 0)) {
         return 0;
+    }
+
     k = find_idx(h, lblk);
-    if (mread(r32(h + 12 + 12 * k, 4), buf) < 0)
+    if (mread(r32(h + 12 + 12 * k, 4), buf) < 0) {
         return 0;
+    }
     return leaf_bmap(buf, lblk);
 }
 
@@ -475,10 +516,12 @@ static int leaf_insert(uint8_t *h, uint32_t lblk, uint32_t pblk)
             return 0;
         }
     }
-    if (n >= max)
+    if (n >= max) {
         return -ENOSPC;
-    for (i = n; i > 0 && r32(h + 12 * i, 0) > lblk; i--)
+    }
+    for (i = n; i > 0 && r32(h + 12 * i, 0) > lblk; i--) {
         memcpy(h + 12 + 12 * i, h + 12 * i, 12);
+    }
     w32(h + 12 + 12 * i, 0, lblk);
     w16(h + 12 + 12 * i, 4, 1);
     w16(h + 12 + 12 * i, 6, 0);
@@ -492,8 +535,9 @@ static void insert_idx(uint8_t *h, uint32_t lblk, uint32_t leaf_blk)
     int n = r16(h, 2);
     int i;
 
-    for (i = n; i > 0 && r32(h + 12 * i, 0) > lblk; i--)
+    for (i = n; i > 0 && r32(h + 12 * i, 0) > lblk; i--) {
         memcpy(h + 12 + 12 * i, h + 12 * i, 12);
+    }
     w32(h + 12 + 12 * i, 0, lblk);
     w32(h + 12 + 12 * i, 4, leaf_blk);
     w16(h + 12 + 12 * i, 8, 0);
@@ -509,8 +553,10 @@ static int grow_ext_tree(uint32_t ino, uint8_t *in, uint32_t goal)
     uint32_t first = r32(h + 12, 0);
     uint32_t leaf_blk = balloc(goal);
 
-    if (!leaf_blk)
+    if (!leaf_blk) {
         return -ENOSPC;
+    }
+
     memset(leaf, 0, BS);
     w16(leaf, 0, EXT_MAGIC);
     w16(leaf, 2, n);
@@ -518,6 +564,7 @@ static int grow_ext_tree(uint32_t ino, uint8_t *in, uint32_t goal)
     w16(leaf, 6, 0);
     memcpy(leaf + 12, h + 12, (size_t)n * 12);
     ext_write_leaf(ino, in, leaf_blk, leaf);
+
     memset(h + 12, 0, 48);
     w16(h, 2, 0);
     w16(h, 6, 1);
@@ -535,11 +582,15 @@ static int split_ext_leaf(uint32_t ino, uint8_t *in, uint32_t leaf_blk, uint8_t 
     int ucnt = total - half;
     uint32_t ublk;
 
-    if (r16(h, 2) >= 4)
+    if (r16(h, 2) >= 4) {
         return -EFBIG;
+    }
+
     ublk = balloc(leaf_blk + 1);
-    if (!ublk)
+    if (!ublk) {
         return -ENOSPC;
+    }
+
     memset(upper, 0, BS);
     w16(upper, 0, EXT_MAGIC);
     w16(upper, 2, ucnt);
@@ -547,8 +598,10 @@ static int split_ext_leaf(uint32_t ino, uint8_t *in, uint32_t leaf_blk, uint8_t 
     w16(upper, 6, 0);
     memcpy(upper + 12, leaf + 12 + 12 * half, (size_t)ucnt * 12);
     w16(leaf, 2, half);
+
     ext_write_leaf(ino, in, ublk, upper);
     ext_write_leaf(ino, in, leaf_blk, leaf);
+
     insert_idx(h, r32(upper + 12, 0), ublk);
     w32(in, 28, r32(in, 28) + BS / 512);
     return 0;
@@ -569,24 +622,32 @@ int ext_add(uint32_t ino, uint8_t *in, uint32_t lblk, uint32_t pblk)
             return 0;
         }
         rc = grow_ext_tree(ino, in, pblk);
-        if (rc < 0)
+        if (rc < 0) {
             return rc;
+        }
     }
-    if (r16(h, 6) != 1)
+    if (r16(h, 6) != 1) {
         return -EFBIG;
+    }
+
     k = find_idx(h, lblk);
     leaf_blk = r32(h + 12 + 12 * k, 4);
-    if (mread(leaf_blk, leaf) < 0)
+    if (mread(leaf_blk, leaf) < 0) {
         return -EIO;
+    }
+
     rc = leaf_insert(leaf, lblk, pblk);
     if (rc == -ENOSPC) {
         rc = split_ext_leaf(ino, in, leaf_blk, leaf);
-        if (rc < 0)
+        if (rc < 0) {
             return rc;
+        }
         return ext_add(ino, in, lblk, pblk);
     }
-    if (lblk < r32(h + 12 + 12 * k, 0))
+
+    if (lblk < r32(h + 12 + 12 * k, 0)) {
         w32(h + 12 + 12 * k, 0, lblk);
+    }
     ext_write_leaf(ino, in, leaf_blk, leaf);
     w32(in, 28, r32(in, 28) + BS / 512);
     return 0;
@@ -603,10 +664,11 @@ static void leaf_truncate(uint8_t *in, uint8_t *h, uint32_t nblocks)
         uint32_t len = r16(e, 4);
         uint32_t cut = 0;
 
-        if (start >= nblocks)
+        if (start >= nblocks) {
             cut = len;
-        else if (start + len > nblocks)
+        } else if (start + len > nblocks) {
             cut = start + len - nblocks;
+        }
         if (cut) {
             bfree(r32(e, 8) + len - cut, cut);
             w32(in, 28, r32(in, 28) - cut * (BS / 512));
@@ -631,12 +693,15 @@ void ext_truncate(uint32_t ino, uint8_t *in, uint32_t nblocks)
         leaf_truncate(in, h, nblocks);
         return;
     }
-    if (r16(h, 6) != 1)
+    if (r16(h, 6) != 1) {
         return;
+    }
+
     n = r16(h, 2);
     for (int i = 0; i < n; i++) {
         uint8_t *idx = h + 12 + 12 * i;
         uint32_t leaf_blk = r32(idx, 4);
+
         mread(leaf_blk, leaf);
         leaf_truncate(in, leaf, nblocks);
         if (r16(leaf, 2) == 0) {
@@ -648,6 +713,7 @@ void ext_truncate(uint32_t ino, uint8_t *in, uint32_t nblocks)
             keep++;
         }
     }
+
     w16(h, 2, keep);
     if (keep == 0) {
         memset(h + 12, 0, 48);
