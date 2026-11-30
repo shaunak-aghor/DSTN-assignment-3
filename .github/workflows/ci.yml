@@ -46,8 +46,8 @@ jobs:
       - name: Integration tests
         run: make check
 
-      - name: Crash tests
-        run: make crash
+      - name: Release build, unit and integration tests
+        run: make MODE=release test check
 
       - name: Upload logs and images if something failed
         if: failure()

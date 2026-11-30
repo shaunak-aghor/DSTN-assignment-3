@@ -13,6 +13,17 @@ make images                        # creates tests/images/base.img with mkfs.ext
 make                               # debug build with sanitizers -> build/debug/ext4fuse
 make test                          # unit tests, no mount needed
 make check                         # integration tests: mount, operate, unmount, e2fsck
+make release && make MODE=release test check   # the same on the optimised build
+scripts/demo.sh                    # presentation demo (DEMO_NOPAUSE=1 to skip pauses)
+```
+
+## Journal, recovery, backup
+
+```console
+debugfs -R logdump IMG             # is the journal empty? ("Journal starts at block 0")
+kill -9 <daemon pid>               # a crash: the next mount replays the log
+dd if=/dev/zero of=IMG bs=1024 seek=1 count=1 conv=notrunc   # damage the primary superblock
+./build/debug/ext4backup save IMG OUT.bkp ; ./build/debug/ext4backup restore OUT.bkp NEW.img
 ```
 
 ## Run by hand (two terminals)

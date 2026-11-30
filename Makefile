@@ -4,7 +4,6 @@
 #   make release      optimised build            -> build/release/
 #   make test         build and run unit tests   (tests/unit/test_*.c)
 #   make check        run integration tests      (tests/integration/t_*.sh)
-#   make crash        run crash tests            (tests/crash/t_*.sh)
 #   make images       create test images         (tests/images/*.img)
 #   make clean        remove build/
 #   make help         this list
@@ -66,7 +65,7 @@ TESTS     := $(patsubst tests/unit/%.c,$(BUILD)/tests/%,$(TEST_SRC))
 PROGRAMS  := $(if $(FUSE_SRC),$(DAEMON)) $(TOOLS)
 
 # ---------------------------------------------------------------- targets
-.PHONY: all release test check crash images clean help
+.PHONY: all release test check images clean help
 
 # Keep object files that are only intermediate steps (tests, tools).
 .SECONDARY:
@@ -110,19 +109,12 @@ test: images $(TESTS)
 	    if $$t; then echo "PASS $$t"; else echo "FAIL $$t"; fail=1; fi; \
 	done; exit $$fail
 
-# Integration and crash scripts get the build directory and the base image in the environment.
+# Integration scripts get the build directory and the base image in the environment.
 SCRIPT_ENV = BUILD=$(abspath $(BUILD)) BASE_IMG=$(abspath tests/images/base.img)
 
 check: all images
 	@scripts=$$(ls tests/integration/t_*.sh 2>/dev/null); \
 	if [ -z "$$scripts" ]; then echo "no integration tests yet"; exit 0; fi; \
-	fail=0; for s in $$scripts; do \
-	    if $(SCRIPT_ENV) bash $$s; then echo "PASS $$s"; else echo "FAIL $$s"; fail=1; fi; \
-	done; exit $$fail
-
-crash: all images
-	@scripts=$$(ls tests/crash/t_*.sh 2>/dev/null); \
-	if [ -z "$$scripts" ]; then echo "no crash tests yet"; exit 0; fi; \
 	fail=0; for s in $$scripts; do \
 	    if $(SCRIPT_ENV) bash $$s; then echo "PASS $$s"; else echo "FAIL $$s"; fail=1; fi; \
 	done; exit $$fail

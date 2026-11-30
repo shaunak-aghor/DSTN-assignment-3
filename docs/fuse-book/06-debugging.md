@@ -173,9 +173,9 @@ $ fusermount3 -u mnt ; wait
 $ e2fsck -fn /tmp/t.img                     # must be clean now
 ```
 
-`kill -9` stops at a random point. For exact points, the daemon reads `EXT4FUSE_CRASH_AT`, for
-example `EXT4FUSE_CRASH_AT=commit:before`, and calls `_exit(1)` there. This tests every case A to E
-of the "Crash scenarios" slide on purpose, not by chance.
+`kill -9` stops at a random point. We decided not to build a crash-injection test suite (issue
+#40); `tests/integration/t_recovery.sh` checks recovery after `kill -9`, from a log written by
+`debugfs`, with a destroyed commit block, and with a damaged log, and `scripts/demo.sh` shows it.
 
 ## 6.9 A broken mount
 
