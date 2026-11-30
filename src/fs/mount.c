@@ -12,6 +12,44 @@
 #include <stdlib.h>
 #include <string.h>
 
+static int mount_restore_super(struct fs *fs, const char *image_path, bool readonly)
+{
+    int rc = 0;
+
+    if (readonly) {
+        rc = bdev_close(&fs->dev);
+        if (rc < 0) {
+            return rc;
+        }
+        rc = bdev_open(&fs->dev, image_path, true);
+        if (rc < 0) {
+            LOG_ERR("mount: cannot open image for superblock repair: %d", rc);
+            return rc;
+        }
+        fs->readonly = false;
+    }
+
+    rc = sb_restore_from_backup(fs);
+    if (rc < 0) {
+        return rc;
+    }
+
+    if (readonly) {
+        rc = bdev_close(&fs->dev);
+        if (rc < 0) {
+            return rc;
+        }
+        rc = bdev_open(&fs->dev, image_path, false);
+        if (rc < 0) {
+            LOG_ERR("mount: cannot reopen repaired image read-only: %d", rc);
+            return rc;
+        }
+        fs->readonly = true;
+    }
+
+    return 0;
+}
+
 /*
  * Build the journal block map (jmap: journal block j -> disk block, the extent map of
  * inode 8; presentation 2.3, "Where the journal is: inode 8").
@@ -146,8 +184,12 @@ int fs_mount(struct fs *fs, const char *image_path, bool readonly)
     /* Step 1: read and validate the superblock at byte 1024. */
     rc = sb_load(fs);
     if (rc < 0) {
-        bdev_close(&fs->dev);
-        return rc;
+        LOG_WARN("mount: primary superblock invalid (%d); trying a backup", rc);
+        rc = mount_restore_super(fs, image_path, readonly);
+        if (rc < 0) {
+            bdev_close(&fs->dev);
+            return rc;
+        }
     }
 
     /* Step 2: load the group descriptors and verify their checksums. */

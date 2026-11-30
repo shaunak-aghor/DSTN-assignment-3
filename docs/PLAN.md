@@ -164,7 +164,7 @@ Layers from top to bottom. A header may include only headers of its own layer or
 | **Metadata layer** | | | |
 | `crc32c.h` | `meta/crc32c.c` | `crc32c(seed, buf, len)` | 2.1 |
 | `csum.h` | `meta/csum.c` | `csum_sb_set/verify()`, `csum_gd_set/verify()`, `csum_bitmap_set/verify()`, `csum_inode_set/verify()`, `csum_dirblk_set/verify()`, `csum_extblk_set/verify()`, fs seed and inode seed | 2.1 |
-| `super.h` | `meta/super.c`, `meta/gdt.c` | `sb_load()` (validate, feature checks), `sb_restore_from_backup()`, `sb_write()`, `gdt_load()`, `gd_get(fs, g)`, `gd_dirty(fs, g)`, geometry helpers (`group_first_block()`, `group_has_super()`) | 1.1, 2.1 |
+| `super.h` | `meta/super.c`, `meta/gdt.c` | `sb_load()` (validate, feature checks), `sb_restore_from_backup()`, `sb_write()`, `gdt_load()`, `gdt_load_backup()`, `gdt_write_all()`, `gd_get(fs, g)`, geometry helpers (`group_first_block()`, `group_has_super()`) | 1.1, 2.1 |
 | `inode.h` | `meta/inode.c` | `inode_read(fs, ino, out)`, `inode_write(fs, tx, ino, in)`, `inode_size()`, `inode_set_size()`, `inode_is_dir()` ... | 1.1 |
 | **Allocation layer** | | | |
 | `bitmap.h` | `alloc/bitmap.c` | `bmp_load_block(fs, g)`, `bmp_load_inode(fs, g)` (builds UNINIT bitmaps), `bmp_test/set/clear()`, `bmp_find_zero(from)` | 1.2 |

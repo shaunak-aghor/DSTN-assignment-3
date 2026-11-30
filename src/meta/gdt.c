@@ -40,10 +40,8 @@ static bool gd_locations_ok(const struct fs *fs, const struct ext4_group_desc *g
     return true;
 }
 
-int gdt_load(struct fs *fs)
+static int gdt_load_at(struct fs *fs, uint32_t gdt_block)
 {
-    uint32_t first_data = le32(fs->sb.s_first_data_block);
-    uint32_t gdt_block = first_data + 1u;
     uint64_t gdt_off = (uint64_t)gdt_block * (uint64_t)fs->block_size;
     size_t gdt_bytes = (size_t)fs->n_groups * sizeof(struct ext4_group_desc);
     struct ext4_group_desc *gd = NULL;
@@ -78,6 +76,29 @@ int gdt_load(struct fs *fs)
     free(fs->gd);
     fs->gd = gd;
     return 0;
+}
+
+int gdt_load(struct fs *fs)
+{
+    uint32_t first_data = le32(fs->sb.s_first_data_block);
+
+    return gdt_load_at(fs, first_data + 1u);
+}
+
+int gdt_load_backup(struct fs *fs, uint32_t backup_group)
+{
+    uint64_t gdt_block = 0;
+
+    if (backup_group >= fs->n_groups) {
+        return -EINVAL;
+    }
+
+    gdt_block = (uint64_t)group_first_block(fs, backup_group) + 1u;
+    if (gdt_block > UINT32_MAX) {
+        return -EINVAL;
+    }
+
+    return gdt_load_at(fs, (uint32_t)gdt_block);
 }
 
 void gdt_free(struct fs *fs)
@@ -216,5 +237,58 @@ int gd_write(struct fs *fs, uint32_t group)
         LOG_ERR("gdt: write of block %u failed: %d", blk, rc);
         return rc;
     }
+    return 0;
+}
+
+int gdt_write_all(struct fs *fs)
+{
+    uint8_t block[BDEV_BLOCK_SIZE];
+    uint32_t desc_size = (uint32_t)sizeof(struct ext4_group_desc);
+    uint32_t per_block = fs->block_size / desc_size;
+    uint32_t block_count = gdt_block_count(fs);
+    uint32_t first_data = le32(fs->sb.s_first_data_block);
+    uint32_t g = 0;
+    uint32_t block_index = 0;
+    int rc = 0;
+
+    if (fs->readonly) {
+        return -EROFS;
+    }
+
+    if (fs->gd == NULL || per_block == 0u) {
+        return -EINVAL;
+    }
+
+    if (fs->has_csum) {
+        for (g = 0; g < fs->n_groups; g++) {
+            csum_gd_set(fs->fs_seed, g, &fs->gd[g]);
+        }
+    }
+
+    for (block_index = 0; block_index < block_count; block_index++) {
+        uint32_t first_group = block_index * per_block;
+        uint32_t end_group = first_group + per_block;
+        uint32_t blk = first_data + 1u + block_index;
+
+        if (end_group > fs->n_groups) {
+            end_group = fs->n_groups;
+        }
+        rc = bdev_read(&fs->dev, blk, block);
+        if (rc < 0) {
+            LOG_ERR("gdt: read of primary block %u failed: %d", blk, rc);
+            return rc;
+        }
+        for (g = first_group; g < end_group; g++) {
+            size_t offset = (size_t)(g - first_group) * desc_size;
+
+            memcpy(block + offset, &fs->gd[g], desc_size);
+        }
+        rc = bdev_write(&fs->dev, blk, block);
+        if (rc < 0) {
+            LOG_ERR("gdt: write of primary block %u failed: %d", blk, rc);
+            return rc;
+        }
+    }
+
     return 0;
 }
