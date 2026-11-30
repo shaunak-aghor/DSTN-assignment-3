@@ -252,6 +252,9 @@ other layers in M3.
   `tests/unit/test_orphan.c`), and orphans on disk (left by Linux, or a truncate) are finished at mount.
   Using it through FUSE would need the low-level API.
 - **Orphan code location.** `orphan.c` is in `src/fs/`, not `src/jbd/`, because it calls the file layer.
+- **Journal start before the commit (2.3).** The pseudocode sets `s_start` after the commit block;
+  we write it before, as JBD2 does. Otherwise a crash between the two leaves a committed
+  transaction that recovery never sees.
 
 ## 7. Open points
 
