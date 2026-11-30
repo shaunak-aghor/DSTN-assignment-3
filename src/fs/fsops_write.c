@@ -197,6 +197,10 @@ int fs_unlink(struct fs *fs, const char *path)
         return -EISDIR;
     }
 
+    if (fs->readonly) {
+        return -EROFS;
+    }
+
     /* Remove the name, then drop one link; the last link frees the inode (1.4). */
     rc = dir_remove(fs, parent, name, &removed);
     if (rc < 0) {
@@ -243,6 +247,9 @@ int fs_rmdir(struct fs *fs, const char *path)
     }
     if (empty == 0) {
         return -ENOTEMPTY;
+    }
+    if (fs->readonly) {
+        return -EROFS;
     }
 
     rc = dir_remove(fs, parent, name, &removed);

@@ -18,6 +18,35 @@ static const char *const fixed_options[] = {"-s", "-o", "default_permissions"};
 static const char *const readonly_options[] = {"-o", "ro"};
 #define READONLY_OPTION_COUNT 2
 
+/*
+ * True if the FUSE options ask for a read-only mount: "-o ro", or "ro" inside a
+ * comma list such as "-o ro,allow_other". Then the image is opened read-only too.
+ */
+static bool wants_readonly(int argc, char *argv[])
+{
+    int i = 0;
+
+    for (i = 2; i + 1 < argc; i++) {
+        char list[256];
+        char *opt = NULL;
+        char *rest = NULL;
+
+        if (strcmp(argv[i], "-o") != 0) {
+            continue;
+        }
+        strncpy(list, argv[i + 1], sizeof(list) - 1u);
+        list[sizeof(list) - 1u] = '\0';
+        opt = strtok_r(list, ",", &rest);
+        while (opt != NULL) {
+            if (strcmp(opt, "ro") == 0) {
+                return true;
+            }
+            opt = strtok_r(NULL, ",", &rest);
+        }
+    }
+    return false;
+}
+
 static void print_usage(const char *prog)
 {
     fprintf(stderr, "usage: %s IMAGE MOUNTPOINT [FUSE options]\n", prog);
@@ -42,7 +71,7 @@ int main(int argc, char *argv[])
     image_path = argv[1];
 
     /* Run the mount sequence before FUSE starts, so a bad image is never mounted (2.5). */
-    rc = fs_mount(&fs, image_path, false);
+    rc = fs_mount(&fs, image_path, wants_readonly(argc, argv));
     if (rc < 0) {
         fprintf(stderr, "%s: cannot mount '%s': %s\n", argv[0], image_path, strerror(-rc));
         return 1;

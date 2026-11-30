@@ -454,27 +454,33 @@ int dir_init(struct fs *fs, uint32_t dir_ino, struct ext4_inode *dir, uint32_t p
     uint8_t *buf = NULL;
     int rc = 0;
 
-    /* The first block goes near the directory's inode. */
-    rc = balloc(fs, goal, 1u, &blk, &got);
-    if (rc < 0) {
-        return rc;
-    }
-    rc = ext_insert(fs, dir_ino, dir, 0u, 1u, blk);
-    if (rc < 0) {
-        bfree(fs, blk, 1u);
-        return rc;
-    }
-
-    /* "." takes 12 bytes; ".." takes the rest of the usable space. */
+    /* Buffer, block, content, then the mapping: a failure before ext_insert frees the block. */
     buf = calloc(1, fs->block_size);
     if (buf == NULL) {
         return -ENOMEM;
     }
+    /* The first block goes near the directory's inode. */
+    rc = balloc(fs, goal, 1u, &blk, &got);
+    if (rc < 0) {
+        free(buf);
+        return rc;
+    }
+
+    /* "." takes 12 bytes; ".." takes the rest of the usable space. */
     put_entry(buf, 0, dir_ino, needed(1u), ".", EXT4_FT_DIR);
     put_entry(buf, needed(1u), parent_ino, usable_size(fs) - needed(1u), "..", EXT4_FT_DIR);
     rc = write_dir_block(fs, seed, blk, buf);
     free(buf);
+    if (rc == 0) {
+        rc = ext_insert(fs, dir_ino, dir, 0u, 1u, blk);
+    }
     if (rc < 0) {
+        int frc = bfree(fs, blk, 1u);
+
+        if (frc < 0) {
+            LOG_ERR("dir: block %llu stays allocated after an error: %d",
+                    (unsigned long long)blk, frc);
+        }
         return rc;
     }
 
