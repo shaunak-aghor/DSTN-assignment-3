@@ -1,13 +1,13 @@
 Building and running
 --------------------
 
-Run make inside the mini folder to build both binaries (requires gcc and libfuse3 dev headers):
+Run make inside the folder to build both binaries (requires gcc and libfuse3 dev headers):
 
   make
 
 This builds build/ext4fuse and build/ext4backup.
 
-To create a sample 128 MB test image (calls ../scripts/mkimg.sh):
+To create a sample 128 MB test image (calls scripts/mkimg.sh):
 
   make image
 
@@ -118,11 +118,17 @@ What is not implemented
 Contributions
 -------------
 
-Sudeep Kalvakuntla (2023A8PS1248G):
+33% - Shreya Baid (2023B3A70876G):
+- disk.c (extents), journal.h, journal.c, main.c
+
+33% - Sudeep Kalvakuntla (2023A8PS1248G):
 - ext4.h, disk.h, disk.c (disk/allocation), ext4backup.c
 
-Shaunak Hrishikesh Aghor (2023A3PS0220G):
-- dir.h, dir.c, ops.h, ops.c, Makefile, scripts/mkimg.sh
+33% - Shaunak Hrishikesh Aghor (2023A3PS0220G):
+- dir.h, dir.c, ops.h, ops.c
 
-Shreya Baid (2023B3A70876G):
-- disk.c (extents), journal.h, journal.c, main.c, readme.txt
+
+Who else we got help from
+-------------------------
+
+N/A

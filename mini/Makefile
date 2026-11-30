@@ -4,7 +4,7 @@ all:
 	gcc -Wall -O2 -Iinclude -o build/ext4backup src/ext4backup.c src/journal.c src/disk.c
 
 image:
-	bash ../scripts/mkimg.sh test.img 128M 8192
+	bash scripts/mkimg.sh test.img 128M 8192
 
 clean:
 	rm -rf build test.img
