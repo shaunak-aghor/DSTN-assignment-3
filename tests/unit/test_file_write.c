@@ -82,6 +82,19 @@ static void do_write(struct fs *fs, uint32_t ino, const uint8_t *data, size_t si
     check_content(fs, ino);
 }
 
+/* Close the image, require e2fsck -fn to be clean, and open it again (M2 gate). */
+static void fsck_between_steps(struct fs *fs)
+{
+    char cmd[160];
+    int rc = 0;
+
+    close_fs(fs);
+    snprintf(cmd, sizeof(cmd), "e2fsck -fn %s >/dev/null 2>&1", img);
+    CHECK_EQ(system(cmd), 0);
+    rc = open_fs(fs);
+    CHECK_EQ(rc, 0);
+}
+
 static void do_truncate(struct fs *fs, uint32_t ino, uint64_t size)
 {
     CHECK_EQ(file_truncate(fs, ino, size), 0);
@@ -122,6 +135,12 @@ static void test_write_and_truncate(void)
     ext_init_root(&inode);
     CHECK_EQ(inode_write(&fs, ino, &inode), 0);
 
+    /* Give the inode a name now, so e2fsck can run between the steps. */
+    close_fs(&fs);
+    snprintf(cmd, sizeof(cmd), "debugfs -w -R 'ln <%u> f' %s >/dev/null 2>&1", ino, img);
+    CHECK_EQ(system(cmd), 0);
+    CHECK_EQ(open_fs(&fs), 0);
+
     /* A small first write: one new block, the rest of it stays zero. */
     do_write(&fs, ino, (const uint8_t *)"hello", 5, 0);
 
@@ -130,14 +149,19 @@ static void test_write_and_truncate(void)
     CHECK_EQ(inode_read(&fs, ino, &inode), 0);
     CHECK_EQ(le16_at((const uint8_t *)inode.i_block + 2), 1u);
 
+    fsck_between_steps(&fs);
+
     /* A write past the end leaves a hole between. */
     do_write(&fs, ino, data, 100, 1024u * 1024u);
+
+    fsck_between_steps(&fs);
 
     /* Overwrite across a block boundary keeps the old bytes around it. */
     do_write(&fs, ino, (const uint8_t *)"XXXXXXXXXXXXXXXXXXXX", 20, 4090);
 
     /* Shrink into the middle of a block, then grow: the tail reads as zeros. */
     do_truncate(&fs, ino, 5000);
+    fsck_between_steps(&fs);
     do_truncate(&fs, ino, 8192);
     do_truncate(&fs, ino, 0);
     do_write(&fs, ino, data, 3000, 100);
@@ -153,8 +177,6 @@ static void test_write_and_truncate(void)
     close_fs(&fs);
 
     /* debugfs reads the same bytes, and e2fsck finds the image consistent. */
-    snprintf(cmd, sizeof(cmd), "debugfs -w -R 'ln <%u> f' %s >/dev/null 2>&1", ino, img);
-    CHECK_EQ(system(cmd), 0);
     snprintf(cmd, sizeof(cmd), "debugfs -R 'cat f' %s 2>/dev/null > %s.cat", img, img);
     CHECK_EQ(system(cmd), 0);
     {

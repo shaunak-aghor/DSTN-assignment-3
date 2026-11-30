@@ -108,12 +108,27 @@ static void set_inode_size(struct ext4_inode *inode, uint64_t size)
     set_le32(&inode->i_size_high, (uint32_t)(size >> 32));
 }
 
+/*
+ * Set mtime and ctime to now: seconds in the base field, nanoseconds (bits 2..31)
+ * and the epoch bits (0..1) in the *_extra field, from the same clock sample, so an
+ * old epoch bit cannot move the date (ext4 documentation, "Inode Timestamps").
+ */
 static void touch_mtime_ctime(struct ext4_inode *inode)
 {
-    uint32_t now = (uint32_t)time(NULL);
+    struct timespec now;
+    uint64_t sec = 0;
+    uint32_t epoch = 0;
+    uint32_t extra = 0;
 
-    set_le32(&inode->i_mtime, now);
-    set_le32(&inode->i_ctime, now);
+    clock_gettime(CLOCK_REALTIME, &now);
+    sec = (uint64_t)now.tv_sec;
+    epoch = (uint32_t)((sec >> 32) & 3u);
+    extra = ((uint32_t)now.tv_nsec << 2) | epoch;
+
+    set_le32(&inode->i_mtime, (uint32_t)(sec & 0xFFFFFFFFu));
+    set_le32(&inode->i_ctime, (uint32_t)(sec & 0xFFFFFFFFu));
+    set_le32(&inode->i_mtime_extra, extra);
+    set_le32(&inode->i_ctime_extra, extra);
 }
 
 /*
