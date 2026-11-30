@@ -24,6 +24,9 @@
 #define JBD2_FLAG_DELETED   0x4u
 #define JBD2_FLAG_LAST_TAG  0x8u
 
+/* Compatible feature flags (s_feature_compat): the old, v1 commit-block checksum. */
+#define JBD2_FEATURE_COMPAT_CHECKSUM 0x00000001u
+
 /* Incompatible feature flags (s_feature_incompat) */
 #define JBD2_FEATURE_INCOMPAT_REVOKE  0x00000001u
 #define JBD2_FEATURE_INCOMPAT_64BIT   0x00000002u

@@ -1,10 +1,71 @@
 #include "fs.h"
 #include "blockdev.h"
 #include "byteorder.h"
+#include "extent.h"
+#include "inode.h"
+#include "journal.h"
 #include "log.h"
 #include "super.h"
 
+#include <stdlib.h>
 #include <string.h>
+
+/*
+ * Build the journal block map (jmap: journal block j -> disk block, the extent map of
+ * inode 8; presentation 2.3, "Where the journal is: inode 8") and load the journal.
+ * Nothing happens for an image without a journal.
+ */
+static int load_journal(struct fs *fs)
+{
+    struct ext4_inode jinode;
+    uint32_t compat = le32(fs->sb.s_feature_compat);
+    uint32_t jino = le32(fs->sb.s_journal_inum);
+    uint64_t *map = NULL;
+    uint32_t count = 0;
+    uint32_t j = 0;
+    int rc = 0;
+
+    if ((compat & EXT4_FEATURE_COMPAT_HAS_JOURNAL) == 0u || jino == 0u) {
+        return 0;
+    }
+    rc = inode_read(fs, jino, &jinode);
+    if (rc < 0) {
+        return rc;
+    }
+    count = (uint32_t)(inode_size(&jinode) / fs->block_size);
+    if (count < 2u) {
+        LOG_ERR("mount: journal inode %u is too small", jino);
+        return -EIO;
+    }
+    map = calloc(count, sizeof(uint64_t));
+    if (map == NULL) {
+        return -ENOMEM;
+    }
+
+    /* One ext_map call per extent: it returns the length of the run it found. */
+    while (j < count && rc == 0) {
+        uint64_t pblk = 0;
+        uint32_t len = 0;
+        uint32_t k = 0;
+
+        rc = ext_map(fs, jino, &jinode, j, &pblk, &len);
+        if (rc == 0 && pblk == 0u) {
+            LOG_ERR("mount: journal block %u is not mapped", j);
+            rc = -EIO;
+        }
+        for (k = 0; rc == 0 && k < len && j < count; k++) {
+            map[j] = pblk + k;
+            j++;
+        }
+    }
+    if (rc == 0) {
+        rc = jnl_load(fs, map, count);
+    }
+    if (rc < 0) {
+        free(map);
+    }
+    return rc;
+}
 
 int fs_mount(struct fs *fs, const char *image_path, bool readonly)
 {
@@ -48,6 +109,30 @@ int fs_mount(struct fs *fs, const char *image_path, bool readonly)
         return -EIO;
     }
 
+    /* Load the journal (inode 8), so every later change goes through it (2.3). */
+    rc = load_journal(fs);
+    if (rc < 0) {
+        gdt_free(fs);
+        bdev_close(&fs->dev);
+        return rc;
+    }
+
+    /* Step 5: set the recover flag while mounted; a clean unmount clears it (2.5). */
+    if (fs->jnl.loaded && !fs->readonly) {
+        incompat = le32(fs->sb.s_feature_incompat);
+        set_le32(&fs->sb.s_feature_incompat, incompat | EXT4_FEATURE_INCOMPAT_RECOVER);
+        rc = sb_write(fs);
+        if (rc == 0) {
+            rc = bdev_flush(&fs->dev);
+        }
+        if (rc < 0) {
+            jnl_unload(fs);
+            gdt_free(fs);
+            bdev_close(&fs->dev);
+            return rc;
+        }
+    }
+
     LOG_INFO("mount: %s, %u groups, block size %u%s", image_path, fs->n_groups,
              fs->block_size, fs->readonly ? ", read-only" : "");
     return 0;
@@ -55,6 +140,23 @@ int fs_mount(struct fs *fs, const char *image_path, bool readonly)
 
 void fs_unmount(struct fs *fs)
 {
+    uint32_t incompat = 0;
+    bool had_journal = fs->jnl.loaded;
+    int rc = 0;
+
+    /* Checkpoint everything, then clear the recover flag: the image is clean. */
+    rc = jnl_unload(fs);
+    if (rc == 0 && had_journal && !fs->readonly) {
+        incompat = le32(fs->sb.s_feature_incompat);
+        set_le32(&fs->sb.s_feature_incompat, incompat & ~EXT4_FEATURE_INCOMPAT_RECOVER);
+        rc = sb_write(fs);
+        if (rc == 0) {
+            rc = bdev_flush(&fs->dev);
+        }
+    }
+    if (rc < 0) {
+        LOG_ERR("unmount: the image was not closed cleanly: %d", rc);
+    }
     gdt_free(fs);
     bdev_close(&fs->dev);
 }

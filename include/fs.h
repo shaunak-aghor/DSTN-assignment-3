@@ -4,6 +4,7 @@
 #include "blockdev.h"
 #include "common.h"
 #include "ext4_disk.h"
+#include "journal.h"
 
 /*
  * In-memory mount state for an ext4 filesystem instance.
@@ -19,6 +20,7 @@ struct fs {
     uint32_t fs_seed;
     bool readonly;
     bool has_csum;
+    struct journal jnl;
 };
 
 /*

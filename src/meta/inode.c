@@ -1,4 +1,5 @@
 #include "inode.h"
+#include "bcache.h"
 #include "blockdev.h"
 #include "byteorder.h"
 #include "csum.h"
@@ -77,7 +78,7 @@ int inode_read(struct fs *fs, uint32_t ino, struct ext4_inode *out)
         return -ENOMEM;
     }
 
-    rc = bdev_read(&fs->dev, block, blk_buf);
+    rc = bc_read(fs, block, blk_buf);
     if (rc < 0) {
         LOG_ERR("inode: read block %u failed for inode %u: %d", block, ino, rc);
         free(blk_buf);
@@ -136,14 +137,14 @@ int inode_write(struct fs *fs, uint32_t ino, const struct ext4_inode *in)
     }
 
     /* One 4 KiB block holds 16 inodes: read it, replace this inode, write it (1.1). */
-    rc = bdev_read(&fs->dev, block, blk_buf);
+    rc = bc_read(fs, block, blk_buf);
     if (rc < 0) {
         LOG_ERR("inode: read block %u failed for inode %u: %d", block, ino, rc);
         free(blk_buf);
         return rc;
     }
     memcpy(blk_buf + offset_in_block, &tmp, sizeof(tmp));
-    rc = bdev_write(&fs->dev, block, blk_buf);
+    rc = bc_write(fs, block, blk_buf);
     free(blk_buf);
     if (rc < 0) {
         LOG_ERR("inode: write block %u failed for inode %u: %d", block, ino, rc);

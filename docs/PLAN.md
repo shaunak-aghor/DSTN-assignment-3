@@ -131,8 +131,8 @@ Layers from top to bottom. A header may include only headers of its own layer or
 | `jbd2_disk.h` | — | `journal_superblock_t`, `journal_header_t`, `journal_block_tag3_t`, `commit_header`, `jbd2_journal_revoke_header_t`, block types, magic `0xC03B3998` | 2.3 |
 | **Block layer** | | | |
 | `blockdev.h` | `block/blockdev.c` | `bdev_open(dev, path, writable)`, `bdev_close(dev)`, `bdev_read(dev, blk, buf)`, `bdev_write(dev, blk, buf)`, `bdev_read_bytes(dev, off, len, buf)`, `bdev_flush(dev)` | 1.1 |
-| `bcache.h` | `block/bcache.c` | `struct buf`, `bget(fs, blk)`, `bread(fs, blk)`, `bput(buf)`, `bdirty(buf)`; committed blocks stay pinned until checkpoint | 2.3, 2.4 |
-| `journal.h` | `jbd/journal.c`, `jbd/checkpoint.c` | `jnl_load()`, `jnl_begin()`, `jnl_add(tx, buf)`, `jnl_commit(tx)`, `jnl_abort(tx)`, `jnl_checkpoint()`, `jnl_free_space()` | 2.3, 2.4 |
+| `bcache.h` | `block/bcache.c` | `bc_read(fs, blk, buf)`, `bc_write(fs, blk, buf)`: inside a transaction metadata goes into it (and `jnl_abort` can drop it); without one (no journal, or read-only checks) it is written home at once. Reads see transaction → checkpoint list → disk; `bc_list_*` | 2.3, 2.4 |
+| `journal.h` | `jbd/journal.c`, `jbd/checkpoint.c` | `jnl_load(fs, map, n)`, `jnl_begin(fs)`, `jnl_commit(fs)`, `jnl_abort(fs)`, `jnl_checkpoint(fs)`, `jnl_quarantine_add()`, `jnl_is_quarantined()`, `jnl_unload()` | 2.3, 2.4 |
 | `recovery.h` | `jbd/recovery.c`, `jbd/orphan.c` | `jnl_recover()` (scan, revoke, replay), `orphan_add()`, `orphan_del()`, `orphan_cleanup()` | 2.5 |
 | **Metadata layer** | | | |
 | `crc32c.h` | `meta/crc32c.c` | `crc32c(seed, buf, len)` | 2.1 |
