@@ -24,8 +24,8 @@ void bfree(uint32_t blk, uint32_t len);
 uint32_t ialloc(int is_dir);
 void ifree(uint32_t ino, int is_dir);
 uint32_t bmap(const uint8_t *in, uint32_t lblk);
-int ext_add(uint8_t *in, uint32_t lblk, uint32_t pblk);
-void ext_truncate(uint8_t *in, uint32_t nblocks);
+int ext_add(uint32_t ino, uint8_t *in, uint32_t lblk, uint32_t pblk);
+void ext_truncate(uint32_t ino, uint8_t *in, uint32_t nblocks);
 uint64_t isize(const uint8_t *in);
 void set_isize(uint8_t *in, uint64_t size);
 

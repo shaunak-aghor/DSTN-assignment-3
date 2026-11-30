@@ -71,9 +71,9 @@ disk.c (disk I/O, superblock, bitmaps, allocation, extents):
 - load_bitmap / store_bitmap: reads/writes block and inode bitmaps and initializes UNINIT groups when needed.
 - balloc / bfree: allocates one free block near a goal or frees a contiguous range of blocks.
 - ialloc / ifree: allocates a free inode (updates unused inode count) or frees an inode.
-- bmap: maps a logical file block to a physical block using inline extents (returns 0 for holes).
-- ext_add: adds a logical->physical mapping by extending an existing extent or inserting a new one.
-- ext_truncate: frees all blocks at or past a given logical block count.
+- bmap: maps a logical file block to a physical block using depth 0 or 1 extents (returns 0 for holes).
+- ext_add: adds a logical->physical mapping by extending an existing extent or inserting a new one (grows to depth 1 when needed).
+- ext_truncate: frees all blocks at or past a given logical block count (and frees empty leaf blocks).
 
 journal.c (metadata transactions and recovery):
 - mread / mwrite: reads/writes metadata blocks through the active transaction buffer.
@@ -111,5 +111,5 @@ ext4backup.c (backup utility):
 What is not implemented
 -----------------------
 
-- Extent trees of depth > 0: only the 4 inline extents inside the inode work (files needing more than 4 extents fail)
+- Extent trees of depth > 1: only depth 0 (4 inline extents) and depth 1 (up to 4 leaf blocks) work (files needing depth 2 fail)
 - Slow symlinks (60 bytes or longer) cant be created, although reading existing ones works.

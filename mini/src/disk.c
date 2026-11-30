@@ -409,11 +409,11 @@ void set_isize(uint8_t *in, uint64_t size)
     w32(in, 108, (uint32_t)(size >> 32));
 }
 
-// lookup physical block for lblk from inline extents (0 means hole)
-uint32_t bmap(const uint8_t *in, uint32_t lblk)
-{
-    const uint8_t *h = in + 40;
+#define EXT_MAGIC 0xF30A
+#define EXT_BLK_MAX ((BS - 12 - 4) / 12)
 
+static uint32_t leaf_bmap(const uint8_t *h, uint32_t lblk)
+{
     for (int i = 0; i < r16(h, 2); i++) {
         const uint8_t *e = h + 12 + 12 * i;
         uint32_t start = r32(e, 0);
@@ -423,11 +423,48 @@ uint32_t bmap(const uint8_t *in, uint32_t lblk)
     return 0;
 }
 
-// map lblk -> pblk by extending an existing extent or inserting new one
-int ext_add(uint8_t *in, uint32_t lblk, uint32_t pblk)
+static int find_idx(const uint8_t *h, uint32_t lblk)
 {
-    uint8_t *h = in + 40;
     int n = r16(h, 2);
+    int k = 0;
+
+    for (int i = 0; i < n; i++) {
+        if (r32(h + 12 + 12 * i, 0) <= lblk)
+            k = i;
+    }
+    return k;
+}
+
+static void ext_write_leaf(uint32_t ino, const uint8_t *in, uint32_t blk, uint8_t *buf)
+{
+    uint32_t max = r16(buf, 4);
+    uint32_t tail = 12 + max * 12;
+
+    w32(buf, tail, crc32c(inode_seed(ino, in), buf, tail));
+    mwrite(blk, buf);
+}
+
+// lookup physical block for lblk from depth 0 or 1 extents (0 means hole)
+uint32_t bmap(const uint8_t *in, uint32_t lblk)
+{
+    const uint8_t *h = in + 40;
+    uint8_t buf[BS];
+    int k;
+
+    if (r16(h, 6) == 0)
+        return leaf_bmap(h, lblk);
+    if (r16(h, 6) != 1 || r16(h, 2) == 0 || lblk < r32(h + 12, 0))
+        return 0;
+    k = find_idx(h, lblk);
+    if (mread(r32(h + 12 + 12 * k, 4), buf) < 0)
+        return 0;
+    return leaf_bmap(buf, lblk);
+}
+
+static int leaf_insert(uint8_t *h, uint32_t lblk, uint32_t pblk)
+{
+    int n = r16(h, 2);
+    int max = r16(h, 4);
     int i;
 
     for (i = 0; i < n; i++) {
@@ -435,12 +472,11 @@ int ext_add(uint8_t *in, uint32_t lblk, uint32_t pblk)
         uint32_t len = r16(e, 4);
         if (r32(e, 0) + len == lblk && r32(e, 8) + len == pblk && len < 32768) {
             w16(e, 4, len + 1);
-            w32(in, 28, r32(in, 28) + BS / 512);
             return 0;
         }
     }
-    if (n == 4)
-        return -EFBIG;
+    if (n >= max)
+        return -ENOSPC;
     for (i = n; i > 0 && r32(h + 12 * i, 0) > lblk; i--)
         memcpy(h + 12 + 12 * i, h + 12 * i, 12);
     w32(h + 12 + 12 * i, 0, lblk);
@@ -448,14 +484,116 @@ int ext_add(uint8_t *in, uint32_t lblk, uint32_t pblk)
     w16(h + 12 + 12 * i, 6, 0);
     w32(h + 12 + 12 * i, 8, pblk);
     w16(h, 2, n + 1);
+    return 0;
+}
+
+static void insert_idx(uint8_t *h, uint32_t lblk, uint32_t leaf_blk)
+{
+    int n = r16(h, 2);
+    int i;
+
+    for (i = n; i > 0 && r32(h + 12 * i, 0) > lblk; i--)
+        memcpy(h + 12 + 12 * i, h + 12 * i, 12);
+    w32(h + 12 + 12 * i, 0, lblk);
+    w32(h + 12 + 12 * i, 4, leaf_blk);
+    w16(h + 12 + 12 * i, 8, 0);
+    w16(h + 12 + 12 * i, 10, 0);
+    w16(h, 2, n + 1);
+}
+
+static int grow_ext_tree(uint32_t ino, uint8_t *in, uint32_t goal)
+{
+    uint8_t *h = in + 40;
+    uint8_t leaf[BS];
+    int n = r16(h, 2);
+    uint32_t first = r32(h + 12, 0);
+    uint32_t leaf_blk = balloc(goal);
+
+    if (!leaf_blk)
+        return -ENOSPC;
+    memset(leaf, 0, BS);
+    w16(leaf, 0, EXT_MAGIC);
+    w16(leaf, 2, n);
+    w16(leaf, 4, EXT_BLK_MAX);
+    w16(leaf, 6, 0);
+    memcpy(leaf + 12, h + 12, (size_t)n * 12);
+    ext_write_leaf(ino, in, leaf_blk, leaf);
+    memset(h + 12, 0, 48);
+    w16(h, 2, 0);
+    w16(h, 6, 1);
+    insert_idx(h, first, leaf_blk);
     w32(in, 28, r32(in, 28) + BS / 512);
     return 0;
 }
 
-// truncate extents and free blocks past nblocks
-void ext_truncate(uint8_t *in, uint32_t nblocks)
+static int split_ext_leaf(uint32_t ino, uint8_t *in, uint32_t leaf_blk, uint8_t *leaf)
 {
     uint8_t *h = in + 40;
+    uint8_t upper[BS];
+    int total = r16(leaf, 2);
+    int half = total / 2;
+    int ucnt = total - half;
+    uint32_t ublk;
+
+    if (r16(h, 2) >= 4)
+        return -EFBIG;
+    ublk = balloc(leaf_blk + 1);
+    if (!ublk)
+        return -ENOSPC;
+    memset(upper, 0, BS);
+    w16(upper, 0, EXT_MAGIC);
+    w16(upper, 2, ucnt);
+    w16(upper, 4, EXT_BLK_MAX);
+    w16(upper, 6, 0);
+    memcpy(upper + 12, leaf + 12 + 12 * half, (size_t)ucnt * 12);
+    w16(leaf, 2, half);
+    ext_write_leaf(ino, in, ublk, upper);
+    ext_write_leaf(ino, in, leaf_blk, leaf);
+    insert_idx(h, r32(upper + 12, 0), ublk);
+    w32(in, 28, r32(in, 28) + BS / 512);
+    return 0;
+}
+
+// map lblk -> pblk by extending an existing extent or inserting new one (grows to depth 1 if needed)
+int ext_add(uint32_t ino, uint8_t *in, uint32_t lblk, uint32_t pblk)
+{
+    uint8_t *h = in + 40;
+    uint8_t leaf[BS];
+    int k, rc;
+    uint32_t leaf_blk;
+
+    if (r16(h, 6) == 0) {
+        rc = leaf_insert(h, lblk, pblk);
+        if (rc == 0) {
+            w32(in, 28, r32(in, 28) + BS / 512);
+            return 0;
+        }
+        rc = grow_ext_tree(ino, in, pblk);
+        if (rc < 0)
+            return rc;
+    }
+    if (r16(h, 6) != 1)
+        return -EFBIG;
+    k = find_idx(h, lblk);
+    leaf_blk = r32(h + 12 + 12 * k, 4);
+    if (mread(leaf_blk, leaf) < 0)
+        return -EIO;
+    rc = leaf_insert(leaf, lblk, pblk);
+    if (rc == -ENOSPC) {
+        rc = split_ext_leaf(ino, in, leaf_blk, leaf);
+        if (rc < 0)
+            return rc;
+        return ext_add(ino, in, lblk, pblk);
+    }
+    if (lblk < r32(h + 12 + 12 * k, 0))
+        w32(h + 12 + 12 * k, 0, lblk);
+    ext_write_leaf(ino, in, leaf_blk, leaf);
+    w32(in, 28, r32(in, 28) + BS / 512);
+    return 0;
+}
+
+static void leaf_truncate(uint8_t *in, uint8_t *h, uint32_t nblocks)
+{
     int n = r16(h, 2);
     int keep = 0;
 
@@ -480,4 +618,51 @@ void ext_truncate(uint8_t *in, uint32_t nblocks)
         }
     }
     w16(h, 2, keep);
+}
+
+// truncate extents and free blocks past nblocks
+void ext_truncate(uint32_t ino, uint8_t *in, uint32_t nblocks)
+{
+    uint8_t *h = in + 40;
+    uint8_t leaf[BS];
+    int n, keep = 0;
+
+    if (r16(h, 6) == 0) {
+        leaf_truncate(in, h, nblocks);
+        return;
+    }
+    if (r16(h, 6) != 1)
+        return;
+    n = r16(h, 2);
+    for (int i = 0; i < n; i++) {
+        uint8_t *idx = h + 12 + 12 * i;
+        uint32_t leaf_blk = r32(idx, 4);
+        mread(leaf_blk, leaf);
+        leaf_truncate(in, leaf, nblocks);
+        if (r16(leaf, 2) == 0) {
+            bfree(leaf_blk, 1);
+            w32(in, 28, r32(in, 28) - BS / 512);
+        } else {
+            ext_write_leaf(ino, in, leaf_blk, leaf);
+            memmove(h + 12 + 12 * keep, idx, 12);
+            keep++;
+        }
+    }
+    w16(h, 2, keep);
+    if (keep == 0) {
+        memset(h + 12, 0, 48);
+        w16(h, 6, 0);
+    } else if (keep == 1) {
+        uint32_t leaf_blk = r32(h + 12, 4);
+        mread(leaf_blk, leaf);
+        if (r16(leaf, 2) <= 4) {
+            int cnt = r16(leaf, 2);
+            memset(h + 12, 0, 48);
+            memcpy(h + 12, leaf + 12, (size_t)cnt * 12);
+            w16(h, 2, cnt);
+            w16(h, 6, 0);
+            bfree(leaf_blk, 1);
+            w32(in, 28, r32(in, 28) - BS / 512);
+        }
+    }
 }

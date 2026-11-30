@@ -116,7 +116,7 @@ int dir_add(uint32_t dir, const char *name, uint32_t ino, int type)
     p = balloc(bmap(in, nb - 1));
     if (!p)
         return -ENOSPC;
-    if (ext_add(in, nb, p) < 0)
+    if (ext_add(dir, in, nb, p) < 0)
         return -EFBIG;
     set_isize(in, (uint64_t)(nb + 1) * BS);
     iwrite(dir, in);
@@ -161,7 +161,7 @@ int dir_init(uint32_t dir, uint32_t parent)
     p = balloc(((dir - 1) / F.ipg) * F.bpg);
     if (!p)
         return -ENOSPC;
-    ext_add(in, 0, p);
+    ext_add(dir, in, 0, p);
     set_isize(in, BS);
     iwrite(dir, in);
     memset(buf, 0, BS);

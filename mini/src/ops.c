@@ -81,7 +81,7 @@ static int new_inode(mode_t mode, uid_t uid, gid_t gid, uint8_t *in, uint32_t *i
 static void drop_inode(uint32_t ino, uint8_t *in)
 {
     if (r32(in, 32) & EXTENTS_FL)
-        ext_truncate(in, 0);
+        ext_truncate(ino, in, 0);
     w16(in, 26, 0);
     w32(in, 20, (uint32_t)time(NULL));
     iwrite(ino, in);
@@ -174,7 +174,7 @@ int op_write(const char *path, const char *buf, size_t size, off_t off)
             p = balloc(goal);
             if (!p)
                 return -ENOSPC;
-            if (ext_add(in, lblk, p) < 0)
+            if (ext_add(ino, in, lblk, p) < 0)
                 return -EFBIG;
             memset(blk, 0, BS);
         } else if (n < BS) {
@@ -200,7 +200,7 @@ int op_truncate(const char *path, off_t size)
     if (rc < 0)
         return rc;
     iread(ino, in);
-    ext_truncate(in, (size + BS - 1) / BS);
+    ext_truncate(ino, in, (size + BS - 1) / BS);
     // zero tail of last block so extending later doesnt leak old data
     p = bmap(in, size / BS);
     if (size % BS && p) {
