@@ -161,6 +161,29 @@ static int move_dir_parent(struct fs *fs, const struct rename_end *from, uint32_
     return change_links(fs, new_parent, 1);
 }
 
+/*
+ * A directory moving to a new parent gives that parent one more link (its ".."),
+ * unless it replaces a directory there. Check the limit before changing anything.
+ */
+static int check_parent_room(struct fs *fs, const struct rename_end *from,
+                             const struct rename_end *to)
+{
+    struct ext4_inode parent;
+    int rc = 0;
+
+    if (!from->is_dir || from->parent == to->parent || to->exists) {
+        return 0;
+    }
+    rc = inode_read(fs, to->parent, &parent);
+    if (rc < 0) {
+        return rc;
+    }
+    if (le16(parent.i_links_count) >= NAMEI_MAX_LINKS) {
+        return -EMLINK;
+    }
+    return 0;
+}
+
 int do_rename(struct fs *fs, const char *old_path, const char *new_path, uint32_t flags)
 {
     struct rename_end from;
@@ -169,7 +192,8 @@ int do_rename(struct fs *fs, const char *old_path, const char *new_path, uint32_
     uint32_t removed = 0;
     int rc = 0;
 
-    if ((flags & NAMEI_RENAME_EXCHANGE) != 0u) {
+    /* Only NOREPLACE is supported; EXCHANGE and any unknown bit are refused. */
+    if ((flags & ~NAMEI_RENAME_NOREPLACE) != 0u) {
         return -EINVAL;
     }
     rc = resolve_end(fs, old_path, &from);
@@ -179,12 +203,19 @@ int do_rename(struct fs *fs, const char *old_path, const char *new_path, uint32_
     if (!from.exists) {
         return -ENOENT;
     }
+    /* "a/" must name a directory; namei_parent dropped the slash. */
+    if (namei_has_trailing_slash(old_path) && !from.is_dir) {
+        return -ENOTDIR;
+    }
     rc = resolve_end(fs, new_path, &to);
     if (rc < 0) {
         return rc;
     }
     if (to.exists && (flags & NAMEI_RENAME_NOREPLACE) != 0u) {
         return -EEXIST;
+    }
+    if (namei_has_trailing_slash(new_path) && !from.is_dir) {
+        return -ENOTDIR;
     }
 
     /* Two names of the same inode (or the same name): nothing to do (POSIX). */
@@ -198,6 +229,10 @@ int do_rename(struct fs *fs, const char *old_path, const char *new_path, uint32_
         }
     }
     rc = check_replace(fs, &from, &to);
+    if (rc < 0) {
+        return rc;
+    }
+    rc = check_parent_room(fs, &from, &to);
     if (rc < 0) {
         return rc;
     }

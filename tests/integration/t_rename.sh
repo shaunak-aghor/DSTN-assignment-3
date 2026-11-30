@@ -42,9 +42,17 @@ if mv -T "$MNT/a/renamed" "$MNT/full" 2>/dev/null; then fail "file replaced a di
 if mv "$MNT/missing" "$MNT/x" 2>/dev/null; then fail "renamed a missing name"; fi
 
 # Two names of one inode: rename of one onto the other does nothing.
+# mv refuses "the same file" itself, so call rename(2) directly; it must succeed.
 ln "$MNT/a/renamed" "$MNT/a/hard"
-mv "$MNT/a/hard" "$MNT/a/renamed" 2>/dev/null || true
+python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' \
+    "$MNT/a/hard" "$MNT/a/renamed" || fail "same-inode rename failed"
+[ -e "$MNT/a/hard" ] || fail "same-inode rename removed the old name"
 [ "$(stat -c %h "$MNT/a/renamed")" = 2 ] || fail "hard-link rename changed the count"
+
+# A trailing slash requires a directory.
+if mv -T "$MNT/a/renamed/" "$MNT/a/y" 2>/dev/null; then fail "renamed a file named with a slash"; fi
+if python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' \
+    "$MNT/a/renamed" "$MNT/a/y/" 2>/dev/null; then fail "file renamed to a name with a slash"; fi
 
 unmount_fs
 assert_fsck_clean "$img"
