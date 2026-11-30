@@ -11,6 +11,10 @@
  * transaction, ordered mode, quarantine of freed blocks instead of revoke records.
  */
 
+/* Journal features we understand: revoke records, 64-bit numbers, CSUM_V3 checksums. */
+#define JNL_KNOWN_INCOMPAT (JBD2_FEATURE_INCOMPAT_REVOKE | JBD2_FEATURE_INCOMPAT_64BIT | \
+                            JBD2_FEATURE_INCOMPAT_CSUM_V3)
+
 /* A range of blocks freed by a transaction that is not checkpointed yet. */
 struct quarantine_range {
     uint64_t start;
@@ -109,6 +113,9 @@ bool jnl_is_quarantined(const struct fs *fs, uint64_t blk);
  * The allocator checkpoints and tries again when such blocks make the disk look full.
  */
 bool jnl_has_committed_quarantine(const struct fs *fs);
+
+/* True if the CRC32C in the journal superblock matches (CSUM_V3, 2.3). */
+bool jnl_jsb_checksum_ok(const journal_superblock_t *jsb);
 
 /* Number of journal blocks a transaction of n metadata blocks needs. */
 uint32_t jnl_blocks_needed(const struct fs *fs, uint32_t n);

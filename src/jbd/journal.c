@@ -22,10 +22,6 @@
 #define HEADER_SIZE 12u
 #define TAIL_SIZE 4u
 
-/* Journal features we understand: revoke records and the CSUM_V3 checksums. */
-#define JBD2_KNOWN_INCOMPAT (JBD2_FEATURE_INCOMPAT_REVOKE | JBD2_FEATURE_INCOMPAT_64BIT | \
-                             JBD2_FEATURE_INCOMPAT_CSUM_V3)
-
 /* ------------------------------------------------------------ journal superblock */
 
 static void jsb_set_checksum(journal_superblock_t *jsb)
@@ -37,7 +33,7 @@ static void jsb_set_checksum(journal_superblock_t *jsb)
     set_be32(&jsb->s_checksum, crc);
 }
 
-static bool jsb_checksum_ok(const journal_superblock_t *jsb)
+bool jnl_jsb_checksum_ok(const journal_superblock_t *jsb)
 {
     journal_superblock_t copy = *jsb;
     uint32_t stored = be32(jsb->s_checksum);
@@ -89,11 +85,11 @@ static int jsb_validate(const struct fs *fs, const journal_superblock_t *jsb, ui
                 be32(jsb->s_blocksize), maxlen, first, count);
         return -EIO;
     }
-    if ((incompat & ~JBD2_KNOWN_INCOMPAT) != 0u) {
+    if ((incompat & ~JNL_KNOWN_INCOMPAT) != 0u) {
         LOG_ERR("journal: unsupported incompat features 0x%x", incompat);
         return -ENOTSUP;
     }
-    if ((incompat & JBD2_FEATURE_INCOMPAT_CSUM_V3) != 0u && !jsb_checksum_ok(jsb)) {
+    if ((incompat & JBD2_FEATURE_INCOMPAT_CSUM_V3) != 0u && !jnl_jsb_checksum_ok(jsb)) {
         LOG_ERR("journal: superblock checksum mismatch");
         return -EIO;
     }

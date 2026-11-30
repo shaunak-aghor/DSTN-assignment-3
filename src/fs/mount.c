@@ -4,6 +4,7 @@
 #include "extent.h"
 #include "inode.h"
 #include "journal.h"
+#include "recovery.h"
 #include "log.h"
 #include "super.h"
 
@@ -12,10 +13,10 @@
 
 /*
  * Build the journal block map (jmap: journal block j -> disk block, the extent map of
- * inode 8; presentation 2.3, "Where the journal is: inode 8") and load the journal.
- * Nothing happens for an image without a journal.
+ * inode 8; presentation 2.3, "Where the journal is: inode 8").
+ * Returns 0 and sets *map_out = NULL for an image without a journal.
  */
-static int load_journal(struct fs *fs)
+static int build_journal_map(struct fs *fs, uint64_t **map_out, uint32_t *count_out)
 {
     struct ext4_inode jinode;
     uint32_t compat = le32(fs->sb.s_feature_compat);
@@ -25,6 +26,8 @@ static int load_journal(struct fs *fs)
     uint32_t j = 0;
     int rc = 0;
 
+    *map_out = NULL;
+    *count_out = 0;
     if ((compat & EXT4_FEATURE_COMPAT_HAS_JOURNAL) == 0u || jino == 0u) {
         return 0;
     }
@@ -56,6 +59,46 @@ static int load_journal(struct fs *fs)
         for (k = 0; rc == 0 && k < len && j < count; k++) {
             map[j] = pblk + k;
             j++;
+        }
+    }
+    if (rc < 0) {
+        free(map);
+        return rc;
+    }
+    *map_out = map;
+    *count_out = count;
+    return 0;
+}
+
+/*
+ * Step 3 of the mount sequence (2.5): replay the journal if it is not empty, then
+ * read the superblock and the group descriptors again (the log may hold newer
+ * copies of them), and start using the journal.
+ */
+static int recover_and_load_journal(struct fs *fs)
+{
+    uint64_t *map = NULL;
+    uint32_t count = 0;
+    uint32_t replayed = 0;
+    uint32_t incompat = le32(fs->sb.s_feature_incompat);
+    bool needs_recovery = (incompat & EXT4_FEATURE_INCOMPAT_RECOVER) != 0u;
+    int rc = build_journal_map(fs, &map, &count);
+
+    if (rc < 0 || map == NULL) {
+        return rc;
+    }
+    if (needs_recovery && fs->readonly) {
+        LOG_ERR("mount: the journal needs recovery, which needs a writable image");
+        free(map);
+        return -EROFS;
+    }
+    if (!fs->readonly) {
+        rc = jnl_recover(fs, map, count, &replayed);
+    }
+    if (rc == 0 && replayed > 0u) {
+        rc = sb_load(fs);
+        if (rc == 0) {
+            rc = gdt_load(fs);
         }
     }
     if (rc == 0) {
@@ -96,21 +139,8 @@ int fs_mount(struct fs *fs, const char *image_path, bool readonly)
         return rc;
     }
 
-    /*
-     * Step 3: journal recovery must run before any other access (2.5).
-     * Replay is not implemented yet (milestone M4), so such an image is refused.
-     */
-    incompat = le32(fs->sb.s_feature_incompat);
-    if ((incompat & EXT4_FEATURE_INCOMPAT_RECOVER) != 0u) {
-        LOG_ERR("mount: the journal needs recovery, which is not implemented yet; "
-                "run e2fsck first");
-        gdt_free(fs);
-        bdev_close(&fs->dev);
-        return -EIO;
-    }
-
-    /* Load the journal (inode 8), so every later change goes through it (2.3). */
-    rc = load_journal(fs);
+    /* Step 3: journal recovery runs before any other access (2.5). */
+    rc = recover_and_load_journal(fs);
     if (rc < 0) {
         gdt_free(fs);
         bdev_close(&fs->dev);

@@ -3,6 +3,7 @@
 #include "blockdev.h"
 #include "byteorder.h"
 #include "check.h"
+#include "crc32c.h"
 #include "fs.h"
 #include "journal.h"
 #include "super.h"
@@ -186,8 +187,24 @@ static void test_abort_commit_checkpoint(void)
     free(disk);
 }
 
+/* The journal superblock checksum: right after setting it, wrong after a change. */
+static void test_jsb_checksum(void)
+{
+    journal_superblock_t jsb;
+    uint32_t crc = 0;
+
+    memset(&jsb, 0, sizeof(jsb));
+    set_be32(&jsb.s_sequence, 42u);
+    crc = crc32c(~0u, &jsb, sizeof(jsb));
+    set_be32(&jsb.s_checksum, crc);
+    CHECK(jnl_jsb_checksum_ok(&jsb));
+    set_be32(&jsb.s_sequence, 43u);
+    CHECK(!jnl_jsb_checksum_ok(&jsb));
+}
+
 int main(void)
 {
+    RUN_TEST(test_jsb_checksum);
     RUN_TEST(test_block_list);
     RUN_TEST(test_blocks_needed);
     RUN_TEST(test_abort_commit_checkpoint);
