@@ -38,6 +38,17 @@ int fs_stat_ino(struct fs *fs, uint32_t ino, struct stat *st);
 int fs_readdir(struct fs *fs, const char *path, fs_fill_dir_cb fill, void *arg);
 
 /*
+ * Resolve directory path for opendir and return its inode number in *ino.
+ * Returns 0, -ENOTDIR if path is not a directory, or another negative errno.
+ */
+int fs_opendir(struct fs *fs, const char *path, uint32_t *ino);
+
+/*
+ * Like fs_readdir, for directory inode ino (an open directory handle).
+ */
+int fs_readdir_ino(struct fs *fs, uint32_t ino, fs_fill_dir_cb fill, void *arg);
+
+/*
  * Resolve path for open() and return its inode number in *ino.
  * Directories cannot be opened with open() here (-EISDIR).
  * fs: mounted filesystem. path: absolute path. ino: output.
@@ -144,5 +155,17 @@ int fs_chown(struct fs *fs, const char *path, uint32_t uid, uint32_t gid);
  * as Linux does; a tv_nsec outside 0..999999999 gives -EINVAL.
  */
 int fs_utimens(struct fs *fs, const char *path, const struct timespec times[2]);
+
+/*
+ * Record that FUSE opened inode ino (open, create). Returns 0, or -ENOMEM: then the
+ * open must fail, or a later unlink would free the inode under the open handle.
+ */
+int fs_file_opened(struct fs *fs, uint32_t ino);
+
+/*
+ * FUSE released an open file. At the last close of a file whose last name was
+ * removed, the inode leaves the orphan list and is freed (2.5).
+ */
+int fs_release(struct fs *fs, uint32_t ino);
 
 #endif

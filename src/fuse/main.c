@@ -154,5 +154,10 @@ int main(int argc, char *argv[])
     /* fs_unmount is called by the destroy callback when FUSE stops. */
     rc = fuse_main(fuse_argc, fuse_argv, ext4_fuse_ops(), &fs);
     free(fuse_argv);
+
+    /* If FUSE could not start (bad option, mount point), destroy never ran. */
+    if (fs.dev.fd >= 0) {
+        fs_unmount(&fs);
+    }
     return rc;
 }
