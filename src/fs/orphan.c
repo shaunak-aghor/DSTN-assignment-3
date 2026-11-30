@@ -115,6 +115,14 @@ int orphan_cleanup(struct fs *fs, uint32_t *count)
     int rc = 0;
 
     *count = 0;
+    /*
+     * Moving the head and finishing the inode must be one atomic step, which only the
+     * journal gives. Without one, leave the list to e2fsck instead of losing an inode.
+     */
+    if (ino != 0u && !fs->jnl.loaded) {
+        LOG_ERR("orphan: the image has orphans but no journal; run e2fsck first");
+        return -EIO;
+    }
     while (ino != 0u) {
         if (ino < first_ino || ino > limit || *count >= limit) {
             LOG_ERR("orphan: invalid inode %u in the orphan list; stopping", ino);

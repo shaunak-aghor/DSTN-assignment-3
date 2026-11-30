@@ -104,6 +104,7 @@ static void test_list_order(void)
     uint32_t a = 0;
     uint32_t b = 0;
     uint32_t c = 0;
+    uint32_t count = 0;
 
     CHECK_EQ(fresh_image(), 0);
     CHECK_EQ(fs_mount(&fs, img, false), 0);
@@ -127,6 +128,15 @@ static void test_list_order(void)
     CHECK_EQ(orphan_del(&fs, a), 0);
     CHECK_EQ_U32(le32(fs.sb.s_last_orphan), 0u);
     CHECK_EQ(jnl_commit(&fs), 0);
+
+    /* Without a journal a non-empty list is left to e2fsck (in memory only here). */
+    set_le32(&fs.sb.s_last_orphan, a);
+    fs.jnl.loaded = false;
+    CHECK_EQ(orphan_cleanup(&fs, &count), -EIO);
+    CHECK_EQ_U32(count, 0u);
+    fs.jnl.loaded = true;
+    set_le32(&fs.sb.s_last_orphan, 0u);
+
     fs_unmount(&fs);
     CHECK(fsck_clean());
     unlink(img);
