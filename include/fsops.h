@@ -122,4 +122,27 @@ int fs_symlink(struct fs *fs, const char *target, const char *link_path,
  */
 int fs_rename(struct fs *fs, const char *old_path, const char *new_path, uint32_t flags);
 
+/* "Do not change this id" for fs_chown, like (uid_t)-1 in chown(2). */
+#define FS_ID_UNCHANGED 0xFFFFFFFFu
+
+/*
+ * Change the permission bits of path (the file type stays); sets ctime.
+ * A symbolic link in the last component is not followed.
+ */
+int fs_chmod(struct fs *fs, const char *path, uint32_t mode);
+
+/*
+ * Change the owner and/or group of path; FS_ID_UNCHANGED leaves one as it is.
+ * Sets ctime. A symbolic link in the last component is not followed.
+ */
+int fs_chown(struct fs *fs, const char *path, uint32_t uid, uint32_t gid);
+
+/*
+ * Set the access and modification times of path: times[0] is atime, times[1] is
+ * mtime; tv_nsec UTIME_NOW means "now", UTIME_OMIT means "leave unchanged".
+ * ctime is set to now. Seconds outside the ext4 range (1901 to 2446) are clamped,
+ * as Linux does; a tv_nsec outside 0..999999999 gives -EINVAL.
+ */
+int fs_utimens(struct fs *fs, const char *path, const struct timespec times[2]);
+
 #endif
