@@ -541,11 +541,14 @@ int fs_utimens(struct fs *fs, const char *path, const struct timespec times[2])
     return finish_tx(fs, rc);
 }
 
-void fs_file_opened(struct fs *fs, uint32_t ino)
+int fs_file_opened(struct fs *fs, uint32_t ino)
 {
-    if (orphan_note_open(fs, ino) < 0) {
-        LOG_ERR("open: cannot record that inode %u is open", ino);
+    int rc = orphan_note_open(fs, ino);
+
+    if (rc < 0) {
+        LOG_ERR("open: cannot record that inode %u is open: %d", ino, rc);
     }
+    return rc;
 }
 
 int fs_release(struct fs *fs, uint32_t ino)

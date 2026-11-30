@@ -34,6 +34,7 @@ DSTN-assignment-3/
 │   ├── bcache.h                  Block layer
 │   ├── journal.h                 Block layer (journal)
 │   ├── recovery.h                mount-time recovery
+│   ├── orphan.h                  Top layer: orphan list and open-inode table
 │   ├── crc32c.h                  Metadata layer
 │   ├── csum.h                    Metadata layer
 │   ├── super.h                   Metadata layer
@@ -84,18 +85,44 @@ DSTN-assignment-3/
 ├── tests/
 │   ├── unit/                     test_<module>.c -> build/<mode>/tests/test_<module>
 │   │   ├── check.h               CHECK(), CHECK_EQ(), test runner macros
-│   │   ├── test_crc32c.c
-│   │   ├── test_super.c
+│   │   ├── test_alloc.c
 │   │   ├── test_bitmap.c
-│   │   ├── test_extent.c
+│   │   ├── test_blockdev.c
+│   │   ├── test_check.c
+│   │   ├── test_crc32c.c
+│   │   ├── test_csum.c
 │   │   ├── test_dir.c
-│   │   └── test_journal.c
+│   │   ├── test_dir_write.c
+│   │   ├── test_endian.c
+│   │   ├── test_ext4_disk.c
+│   │   ├── test_extent.c
+│   │   ├── test_extent_write.c
+│   │   ├── test_file.c
+│   │   ├── test_file_write.c
+│   │   ├── test_fsops.c
+│   │   ├── test_fsops_write.c
+│   │   ├── test_gdt.c
+│   │   ├── test_inode.c
+│   │   ├── test_jbd2_disk.c
+│   │   ├── test_journal.c
+│   │   ├── test_links.c
+│   │   ├── test_log.c
+│   │   ├── test_namei.c
+│   │   ├── test_orphan.c
+│   │   ├── test_rename.c
+│   │   └── test_super.c
 │   ├── integration/              *.sh, run by make check
 │   │   ├── lib.sh                fresh_image, mount_fs, unmount_fs, assert_fsck_clean
-│   │   ├── t_readonly.sh
+│   │   ├── t_attrs.sh
 │   │   ├── t_create_write.sh
-│   │   ├── t_mkdir_rmdir.sh
+│   │   ├── t_inspect.sh
+│   │   ├── t_journal.sh
 │   │   ├── t_links.sh
+│   │   ├── t_mkdir_rmdir.sh
+│   │   ├── t_mount.sh
+│   │   ├── t_orphan.sh
+│   │   ├── t_readonly.sh
+│   │   ├── t_recovery.sh
 │   │   └── t_rename.sh
 │   ├── crash/                    *.sh, run by make crash
 │   │   └── t_crash_points.sh
@@ -134,7 +161,6 @@ Layers from top to bottom. A header may include only headers of its own layer or
 | `bcache.h` | `block/bcache.c` | `bc_read(fs, blk, buf)`, `bc_write(fs, blk, buf)`: inside a transaction metadata goes into it (and `jnl_abort` can drop it); without one (no journal, or read-only checks) it is written home at once. Reads see transaction → checkpoint list → disk; `bc_list_*` | 2.3, 2.4 |
 | `journal.h` | `jbd/journal.c`, `jbd/checkpoint.c` | `jnl_load(fs, map, n)`, `jnl_begin(fs)`, `jnl_commit(fs)`, `jnl_abort(fs)`, `jnl_checkpoint(fs)`, `jnl_quarantine_add()`, `jnl_is_quarantined()`, `jnl_unload()` | 2.3, 2.4 |
 | `recovery.h` | `jbd/recovery.c` | `jnl_recover(fs, map, n, &replayed)` (scan, revoke, replay) | 2.5 |
-| `orphan.h` | `fs/orphan.c` | `orphan_add()`, `orphan_del()`, `orphan_cleanup()`, open-inode table; in the top layer because finishing an orphan needs `file_release` | 2.5 |
 | **Metadata layer** | | | |
 | `crc32c.h` | `meta/crc32c.c` | `crc32c(seed, buf, len)` | 2.1 |
 | `csum.h` | `meta/csum.c` | `csum_sb_set/verify()`, `csum_gd_set/verify()`, `csum_bitmap_set/verify()`, `csum_inode_set/verify()`, `csum_dirblk_set/verify()`, `csum_extblk_set/verify()`, fs seed and inode seed | 2.1 |
@@ -153,6 +179,7 @@ Layers from top to bottom. A header may include only headers of its own layer or
 | **Top** | | | |
 | `fs.h` | `fs/mount.c` | `struct fs` (fd, superblock, GDT, caches, journal state), `fs_mount(path, flags)` (mount sequence), `fs_unmount()` | 2.5 |
 | `fsops.h` | `fs/fsops.c` | `fs_getattr()`, `fs_readdir()`, `fs_read()`, `fs_write()`, `fs_create()`, `fs_mkdir()`, `fs_rmdir()`, `fs_unlink()`, `fs_link()`, `fs_symlink()`, `fs_readlink()`, `fs_rename()`, `fs_truncate()`, `fs_chmod()`, `fs_chown()`, `fs_utimens()`, `fs_statfs()`; each one transaction | 2.3 |
+| `orphan.h` | `fs/orphan.c` | `orphan_add()`, `orphan_del()`, `orphan_cleanup()`, open-inode table; in the top layer because finishing an orphan needs `file_release` | 2.5 |
 | `backup.h` | `backup/backup.c` | `backup_save(fs, out_path)`, `backup_restore(backup_path, image_path)` | 2.2 |
 
 Files without a header:

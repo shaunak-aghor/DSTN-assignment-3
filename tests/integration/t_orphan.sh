@@ -45,6 +45,28 @@ assert_fsck_clean "$img"
     || fail "free inodes differ from e2fsck's orphan processing"
 grep -q "orphan inodes finished" "$DAEMON_LOG" || fail "no orphan cleanup in the log"
 
+# --- 2b. a list of two: each inode is finished in its own transaction ---------------
+img=$(fresh_image)
+before=$(free_inodes "$img")
+debugfs -w -R "write $WORK_DIR/data g1" "$img" >/dev/null 2>&1
+debugfs -w -R "write $WORK_DIR/data g2" "$img" >/dev/null 2>&1
+ino1=$(debugfs_ino "$img" /g1)
+ino2=$(debugfs_ino "$img" /g2)
+debugfs -w -f - "$img" >/dev/null 2>&1 <<EOF2
+unlink g1
+unlink g2
+sif <$ino1> links_count 0
+sif <$ino2> links_count 0
+sif <$ino2> dtime 0
+sif <$ino1> dtime $ino2
+ssv last_orphan $ino1
+EOF2
+mount_fs "$img"
+unmount_fs
+assert_fsck_clean "$img"
+[ "$(free_inodes "$img")" = "$before" ] || fail "orphan list of two not finished"
+grep -q "2 orphan inodes finished" "$DAEMON_LOG" || fail "expected two orphans in the log"
+
 # --- 3. an unfinished truncate (link count 1, blocks past i_size), as Linux leaves it
 img=$(fresh_image)
 debugfs -w -R "write $WORK_DIR/data t" "$img" >/dev/null 2>&1

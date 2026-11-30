@@ -111,7 +111,7 @@ static int recover_and_load_journal(struct fs *fs)
     return rc;
 }
 
-/* Step 4 of the mount sequence, in one transaction. */
+/* Step 4 of the mount sequence; orphan_cleanup uses one transaction per inode. */
 static int cleanup_orphans(struct fs *fs)
 {
     uint32_t count = 0;
@@ -120,17 +120,12 @@ static int cleanup_orphans(struct fs *fs)
     if (fs->readonly || le32(fs->sb.s_last_orphan) == 0u) {
         return 0;
     }
-    rc = jnl_begin(fs);
-    if (rc < 0) {
-        return rc;
-    }
     rc = orphan_cleanup(fs, &count);
     if (rc < 0) {
-        jnl_abort(fs);
         return rc;
     }
     LOG_INFO("mount: %u orphan inodes finished", count);
-    return jnl_commit(fs);
+    return 0;
 }
 
 int fs_mount(struct fs *fs, const char *image_path, bool readonly)

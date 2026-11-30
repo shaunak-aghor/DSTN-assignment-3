@@ -5,6 +5,7 @@
 #include "file.h"
 #include "fs.h"
 #include "inode.h"
+#include "journal.h"
 #include "log.h"
 #include "super.h"
 
@@ -114,25 +115,37 @@ int orphan_cleanup(struct fs *fs, uint32_t *count)
     int rc = 0;
 
     *count = 0;
-    /* Empty the list first: the inodes below are finished one by one. */
-    set_le32(&fs->sb.s_last_orphan, 0u);
-    rc = sb_write(fs);
-
-    while (rc == 0 && ino != 0u) {
+    while (ino != 0u) {
         if (ino < first_ino || ino > limit || *count >= limit) {
             LOG_ERR("orphan: invalid inode %u in the orphan list; stopping", ino);
             return -EIO;
         }
-        rc = inode_read(fs, ino, &inode);
+        /* One transaction: the head moves to the next inode, and this one is finished. */
+        rc = jnl_begin(fs);
         if (rc < 0) {
             return rc;
         }
-        next = le32(inode.i_dtime);
-        rc = finish_orphan(fs, ino, &inode);
+        rc = inode_read(fs, ino, &inode);
+        if (rc == 0) {
+            next = le32(inode.i_dtime);
+            set_le32(&fs->sb.s_last_orphan, next);
+            rc = sb_write(fs);
+        }
+        if (rc == 0) {
+            rc = finish_orphan(fs, ino, &inode);
+        }
+        if (rc < 0) {
+            jnl_abort(fs);
+            return rc;
+        }
+        rc = jnl_commit(fs);
+        if (rc < 0) {
+            return rc;
+        }
         *count = *count + 1u;
         ino = next;
     }
-    return rc;
+    return 0;
 }
 
 /* Position of ino in the open-inode table, or -1. */

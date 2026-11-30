@@ -20,7 +20,9 @@ int orphan_del(struct fs *fs, uint32_t ino);
 
 /*
  * Step 4 of the mount sequence (2.5): walk the list from s_last_orphan and finish
- * each pending delete or truncate; the list is empty afterwards.
+ * each pending delete or truncate; the list is empty afterwards. Each inode is taken
+ * off the list and finished in its own transaction, so a long list never has to fit
+ * in the log at once, and a crash in between leaves the rest of the list intact.
  * count: output, number of inodes processed.
  */
 int orphan_cleanup(struct fs *fs, uint32_t *count);

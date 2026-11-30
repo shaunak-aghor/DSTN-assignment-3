@@ -50,7 +50,7 @@ static void test_unlink_while_open(void)
     CHECK_EQ(fs_mount(&fs, img, false), 0);
     free_before = le32(fs.sb.s_free_inodes_count);
     CHECK_EQ(fs_create(&fs, "/f", 0644u, &who, &ino), 0);
-    fs_file_opened(&fs, ino);
+    CHECK_EQ(fs_file_opened(&fs, ino), 0);
     CHECK_EQ(fs_write(&fs, ino, "orphan data", 11, 0), (ssize_t)11);
 
     /* The last name goes, the file is open: it waits on the orphan list (2.5). */
@@ -80,7 +80,7 @@ static void test_cleanup_at_mount(void)
     CHECK_EQ(fs_mount(&fs, img, false), 0);
     free_before = le32(fs.sb.s_free_inodes_count);
     CHECK_EQ(fs_create(&fs, "/g", 0644u, &who, &ino), 0);
-    fs_file_opened(&fs, ino);
+    CHECK_EQ(fs_file_opened(&fs, ino), 0);
     CHECK_EQ(fs_write(&fs, ino, "x", 1, 0), (ssize_t)1);
     CHECK_EQ(fs_unlink(&fs, "/g"), 0);
 

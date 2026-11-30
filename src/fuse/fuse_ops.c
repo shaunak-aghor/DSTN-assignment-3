@@ -160,12 +160,15 @@ static int ext4_open(const char *path, struct fuse_file_info *fi)
     if (rc == 0) {
         /* Remember the inode, so read does not resolve the path again. */
         fi->fh = ino;
-        fs_file_opened(current_fs(), ino);
     }
 
     /* libfuse 3 passes O_TRUNC to open ("atomic O_TRUNC"), so empty the file here. */
     if (rc == 0 && (fi->flags & O_TRUNC) != 0 && (fi->flags & O_ACCMODE) != O_RDONLY) {
         rc = fs_truncate(current_fs(), ino, 0);
+    }
+    /* Only an open that succeeds is counted: FUSE calls release only for those. */
+    if (rc == 0) {
+        rc = fs_file_opened(current_fs(), ino);
     }
     LOG_DEBUG("open path=%s -> %d (ino %u)", show(path), rc, ino);
     return rc;
@@ -224,7 +227,7 @@ static int ext4_create(const char *path, mode_t mode, struct fuse_file_info *fi)
     rc = fs_create(current_fs(), path, (uint32_t)mode, &who, &ino);
     if (rc == 0) {
         fi->fh = ino;
-        fs_file_opened(current_fs(), ino);
+        rc = fs_file_opened(current_fs(), ino);
     }
     LOG_DEBUG("create path=%s -> %d (ino %u)", show(path), rc, ino);
     return rc;

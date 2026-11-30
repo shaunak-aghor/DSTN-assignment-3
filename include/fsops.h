@@ -156,8 +156,11 @@ int fs_chown(struct fs *fs, const char *path, uint32_t uid, uint32_t gid);
  */
 int fs_utimens(struct fs *fs, const char *path, const struct timespec times[2]);
 
-/* Record that FUSE opened inode ino (open, create). */
-void fs_file_opened(struct fs *fs, uint32_t ino);
+/*
+ * Record that FUSE opened inode ino (open, create). Returns 0, or -ENOMEM: then the
+ * open must fail, or a later unlink would free the inode under the open handle.
+ */
+int fs_file_opened(struct fs *fs, uint32_t ino);
 
 /*
  * FUSE released an open file. At the last close of a file whose last name was
