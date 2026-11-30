@@ -140,7 +140,8 @@ int fs_chown(struct fs *fs, const char *path, uint32_t uid, uint32_t gid);
 /*
  * Set the access and modification times of path: times[0] is atime, times[1] is
  * mtime; tv_nsec UTIME_NOW means "now", UTIME_OMIT means "leave unchanged".
- * ctime is set to now.
+ * ctime is set to now. Seconds outside the ext4 range (1901 to 2446) are clamped,
+ * as Linux does; a tv_nsec outside 0..999999999 gives -EINVAL.
  */
 int fs_utimens(struct fs *fs, const char *path, const struct timespec times[2]);
 

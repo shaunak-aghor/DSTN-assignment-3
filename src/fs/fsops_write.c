@@ -275,14 +275,38 @@ static int read_by_path(struct fs *fs, const char *path, uint32_t *ino,
  * epoch bits, and the nanoseconds in bits 2..31 (ext4 documentation, "Inode
  * Timestamps"; the reverse of decode_seconds in fsops.c).
  */
+/* The range of an ext4 time with two epoch bits: -2^31 .. 2^34 - 2^31 - 1. */
+#define EXT4_TIME_MIN (-2147483648ll)
+#define EXT4_TIME_MAX (17179869184ll - 2147483648ll - 1ll)
+
 static void encode_time(uint32_t *base, uint32_t *extra, int64_t sec, long nsec)
 {
-    int64_t low = (int64_t)(int32_t)(uint32_t)((uint64_t)sec & 0xFFFFFFFFu);
-    int64_t epoch = (sec - low) / 4294967296ll;
-    uint32_t extra_value = ((uint32_t)nsec << 2) | ((uint32_t)epoch & 3u);
+    int64_t low = 0;
+    int64_t epoch = 0;
+    uint32_t extra_value = 0;
+
+    /* Clamp to what the fields can hold, as Linux does. */
+    if (sec < EXT4_TIME_MIN) {
+        sec = EXT4_TIME_MIN;
+    }
+    if (sec > EXT4_TIME_MAX) {
+        sec = EXT4_TIME_MAX;
+    }
+    low = (int64_t)(int32_t)(uint32_t)((uint64_t)sec & 0xFFFFFFFFu);
+    epoch = (sec - low) / 4294967296ll;
+    extra_value = ((uint32_t)nsec << 2) | ((uint32_t)epoch & 3u);
 
     set_le32(base, (uint32_t)((uint64_t)sec & 0xFFFFFFFFu));
     set_le32(extra, extra_value);
+}
+
+/* True if t is UTIME_NOW, UTIME_OMIT, or has nanoseconds in 0..999999999. */
+static bool valid_nsec(const struct timespec *t)
+{
+    if (t->tv_nsec == UTIME_NOW || t->tv_nsec == UTIME_OMIT) {
+        return true;
+    }
+    return t->tv_nsec >= 0 && t->tv_nsec <= 999999999L;
 }
 
 int fs_chmod(struct fs *fs, const char *path, uint32_t mode)
@@ -332,8 +356,12 @@ int fs_utimens(struct fs *fs, const char *path, const struct timespec times[2])
     struct timespec atime;
     struct timespec mtime;
     uint32_t ino = 0;
-    int rc = read_by_path(fs, path, &ino, &inode);
+    int rc = 0;
 
+    if (!valid_nsec(&times[0]) || !valid_nsec(&times[1])) {
+        return -EINVAL;
+    }
+    rc = read_by_path(fs, path, &ino, &inode);
     if (rc < 0) {
         return rc;
     }

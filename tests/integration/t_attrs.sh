@@ -29,6 +29,14 @@ touch -m -d '1965-01-01 00:00:00 UTC' "$MNT/d"
 touch -a -d '2100-01-01 00:00:00 UTC' "$MNT/d"
 [ "$(stat -c %X "$MNT/d")" = 4102444800 ] || fail "atime after 2038: $(stat -c %X "$MNT/d")"
 
+# The symlink itself changes, not its target: chown -h and touch -h do not follow.
+f_mtime=$(stat -c %Y "$MNT/f")
+chown -h "$(id -u):$(id -g)" "$MNT/l" || fail "chown -h on the link"
+touch -h -m -d '1999-09-09 09:09:09 UTC' "$MNT/l" || fail "touch -h on the link"
+[ "$(stat -c %Y "$MNT/l")" = 936868149 ] || fail "mtime of the link: $(stat -c %Y "$MNT/l")"
+[ "$(stat -c %Y "$MNT/f")" = "$f_mtime" ] || fail "touch -h changed the target"
+[ "$(readlink "$MNT/l")" = f ] || fail "link target changed"
+
 # statfs: df reports the superblock counts, which the allocator keeps up to date.
 head -c 1000000 /dev/urandom >"$MNT/big"
 df_free=$(stat -f -c %f "$MNT")

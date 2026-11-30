@@ -167,6 +167,43 @@ static void test_chmod_chown_utimens(void)
     CHECK_EQ(st.st_atim.tv_sec, (time_t)4102444800ll);
     CHECK_EQ(st.st_mtim.tv_sec, (time_t)-100);
 
+    /* UTIME_NOW sets the current time; uid changes, gid stays. */
+    times[0].tv_nsec = UTIME_OMIT;
+    times[1].tv_nsec = UTIME_NOW;
+    CHECK_EQ(fs_utimens(&fs, "/f", times), 0);
+    CHECK_EQ(fs_getattr(&fs, "/f", &st), 0);
+    CHECK(st.st_mtim.tv_sec > 1000000000);
+    CHECK_EQ(st.st_atim.tv_sec, (time_t)4102444800ll);
+    CHECK_EQ(fs_chown(&fs, "/f", 2000u, FS_ID_UNCHANGED), 0);
+    CHECK_EQ(fs_getattr(&fs, "/f", &st), 0);
+    CHECK_EQ(st.st_uid, (uid_t)2000u);
+    CHECK_EQ(st.st_gid, (gid_t)70000u);
+
+    /* Bad nanoseconds are refused; seconds beyond 2446 are clamped. */
+    times[0].tv_nsec = 1000000000L;
+    CHECK_EQ(fs_utimens(&fs, "/f", times), -EINVAL);
+    times[0].tv_sec = 99999999999ll;
+    times[0].tv_nsec = 0;
+    times[1].tv_nsec = UTIME_OMIT;
+    CHECK_EQ(fs_utimens(&fs, "/f", times), 0);
+    CHECK_EQ(fs_getattr(&fs, "/f", &st), 0);
+    CHECK_EQ(st.st_atim.tv_sec, (time_t)(17179869184ll - 2147483648ll - 1ll));
+
+    /* A symlink in the last component is changed itself, not its target. */
+    CHECK_EQ(fs_symlink(&fs, "f", "/l", &who), 0);
+    CHECK_EQ(fs_chown(&fs, "/l", 3000u, FS_ID_UNCHANGED), 0);
+    times[0].tv_nsec = UTIME_OMIT;
+    times[1].tv_sec = 123456789;
+    times[1].tv_nsec = 0;
+    CHECK_EQ(fs_utimens(&fs, "/l", times), 0);
+    CHECK_EQ(fs_getattr(&fs, "/l", &st), 0);
+    CHECK(S_ISLNK(st.st_mode));
+    CHECK_EQ(st.st_uid, (uid_t)3000u);
+    CHECK_EQ(st.st_mtim.tv_sec, (time_t)123456789);
+    CHECK_EQ(fs_getattr(&fs, "/f", &st), 0);
+    CHECK_EQ(st.st_uid, (uid_t)2000u);
+    CHECK(st.st_mtim.tv_sec != (time_t)123456789);
+
     CHECK_EQ(fs_chmod(&fs, "/missing", 0600u), -ENOENT);
     fs_unmount(&fs);
     CHECK(fsck_clean());
