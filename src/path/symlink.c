@@ -96,14 +96,14 @@ static int write_slow_target(struct fs *fs, uint32_t ino, struct ext4_inode *ino
     uint8_t *buf = NULL;
     int rc = 0;
 
-    rc = balloc(fs, goal, 1u, &blk, &got);
-    if (rc < 0) {
-        return rc;
-    }
     buf = calloc(1, fs->block_size);
     if (buf == NULL) {
-        bfree(fs, blk, 1u);
         return -ENOMEM;
+    }
+    rc = balloc(fs, goal, 1u, &blk, &got);
+    if (rc < 0) {
+        free(buf);
+        return rc;
     }
     memcpy(buf, target, len);
     rc = bdev_write(&fs->dev, blk, buf);
@@ -127,6 +127,7 @@ int do_symlink(struct fs *fs, const char *target, const char *link_path, uint32_
     uint32_t parent = 0;
     uint32_t existing = 0;
     uint32_t ino = 0;
+    int cleanup = 0;
     int rc = 0;
 
     if (len == 0u) {
@@ -139,8 +140,16 @@ int do_symlink(struct fs *fs, const char *target, const char *link_path, uint32_
     if (rc < 0) {
         return rc;
     }
-    if (dir_lookup(fs, parent, name, &existing) == 0) {
+    rc = dir_lookup(fs, parent, name, &existing);
+    if (rc == 0) {
         return -EEXIST;
+    }
+    if (rc != -ENOENT) {
+        return rc;
+    }
+    /* "link/" names a directory, and symlink never makes one. */
+    if (namei_has_trailing_slash(link_path)) {
+        return -ENOENT;
     }
 
     rc = ialloc(fs, parent, false, &ino);
@@ -164,8 +173,13 @@ int do_symlink(struct fs *fs, const char *target, const char *link_path, uint32_
     }
     if (rc < 0) {
         LOG_ERR("symlink: %s failed: %d", link_path, rc);
+        /* dir_add is the last step, so no entry names ino here. */
         if (inode_uses_extents(&inode)) {
-            ext_remove_from(fs, ino, &inode, 0u);
+            cleanup = ext_remove_from(fs, ino, &inode, 0u);
+        }
+        if (cleanup < 0) {
+            /* Keep the inode: freeing it would orphan blocks it still maps. */
+            return rc;
         }
         set_le16(&inode.i_links_count, 0u);
         inode_write(fs, ino, &inode);

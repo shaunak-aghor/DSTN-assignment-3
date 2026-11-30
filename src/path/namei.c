@@ -52,7 +52,7 @@ static bool at_end(const char *path, size_t pos)
  * Return true if path ends with '/' after at least one component, for example
  * "docs/" or "/lnk//". Such a path must name a directory (path_resolution(7)).
  */
-static bool has_trailing_slash(const char *path)
+bool namei_has_trailing_slash(const char *path)
 {
     size_t len = strlen(path);
     size_t i = 0;
@@ -108,7 +108,7 @@ static int namei_depth(struct fs *fs, const char *path, uint32_t start, bool fol
     size_t pos = 0;
     bool last = false;
     bool follow = false;
-    bool must_be_dir = has_trailing_slash(path);
+    bool must_be_dir = namei_has_trailing_slash(path);
     char *joined = NULL;
     int len = 0;
     int rc = 0;

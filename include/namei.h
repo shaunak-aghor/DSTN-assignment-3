@@ -41,6 +41,13 @@ int namei(struct fs *fs, const char *path, uint32_t start, bool follow_last,
 int namei_parent(struct fs *fs, const char *path, uint32_t *dir_ino, char *name);
 
 /*
+ * True if path ends with '/' after at least one component, for example "docs/" or
+ * "/lnk//". Such a path must name a directory (path_resolution(7)), so link and
+ * symlink cannot create it.
+ */
+bool namei_has_trailing_slash(const char *path);
+
+/*
  * Read the target of symbolic link ino (presentation 1.4, "Symbolic links: fast and slow").
  * A fast link keeps the target in i_block; a slow link (EXTENTS flag set) keeps it in
  * one data block. The target is not NUL-terminated on disk; buf is NUL-terminated here.
