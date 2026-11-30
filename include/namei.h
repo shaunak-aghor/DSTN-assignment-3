@@ -83,4 +83,22 @@ int do_link(struct fs *fs, const char *existing_path, const char *new_path);
 int do_symlink(struct fs *fs, const char *target, const char *link_path, uint32_t uid,
                uint32_t gid);
 
+/* rename flags (the values of RENAME_NOREPLACE and RENAME_EXCHANGE in Linux). */
+#define NAMEI_RENAME_NOREPLACE 1u
+#define NAMEI_RENAME_EXCHANGE 2u
+
+/*
+ * Rename old_path to new_path. The presentation has no rename algorithm, so this
+ * follows POSIX rename(2), built from the operations of 1.4:
+ *   - an existing new_path is replaced: a file by a non-directory, an empty
+ *     directory by a directory (-EISDIR, -ENOTDIR, -ENOTEMPTY otherwise);
+ *   - a directory cannot move into itself or below itself (-EINVAL);
+ *   - two names of the same inode: nothing happens;
+ *   - a directory that changes parent gets a new "..", and both parents' link
+ *     counts change by one.
+ * flags: 0 or NAMEI_RENAME_NOREPLACE (-EEXIST if new_path exists);
+ * NAMEI_RENAME_EXCHANGE is not supported (-EINVAL).
+ */
+int do_rename(struct fs *fs, const char *old_path, const char *new_path, uint32_t flags);
+
 #endif

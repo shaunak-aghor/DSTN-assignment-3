@@ -45,31 +45,6 @@ static int add_links(struct fs *fs, uint32_t ino, int delta)
     return inode_write(fs, ino, &inode);
 }
 
-/* Free every block of inode ino, set its link count to 0 and free the inode. */
-static int release_inode(struct fs *fs, uint32_t ino, bool is_dir)
-{
-    struct ext4_inode inode;
-    int rc = inode_read(fs, ino, &inode);
-
-    if (rc < 0) {
-        return rc;
-    }
-    if (inode_uses_extents(&inode)) {
-        rc = ext_remove_from(fs, ino, &inode, 0u);
-        if (rc < 0) {
-            return rc;
-        }
-    }
-    set_le16(&inode.i_links_count, 0u);
-    set_le32(&inode.i_size_lo, 0u);
-    set_le32(&inode.i_size_high, 0u);
-    rc = inode_write(fs, ino, &inode);
-    if (rc < 0) {
-        return rc;
-    }
-    return ifree(fs, ino, is_dir);
-}
-
 int fs_create(struct fs *fs, const char *path, uint32_t mode, const struct fs_caller *who,
               uint32_t *ino)
 {
@@ -100,7 +75,7 @@ int fs_create(struct fs *fs, const char *path, uint32_t mode, const struct fs_ca
         rc = dir_add(fs, parent, name, new_ino, EXT4_FT_REG_FILE);
     }
     if (rc < 0) {
-        release_inode(fs, new_ino, false);
+        file_release(fs, new_ino, false);
         return rc;
     }
 
@@ -148,7 +123,7 @@ int fs_mkdir(struct fs *fs, const char *path, uint32_t mode, const struct fs_cal
         rc = dir_add(fs, parent, name, dir_ino, EXT4_FT_DIR);
     }
     if (rc < 0) {
-        release_inode(fs, dir_ino, true);
+        file_release(fs, dir_ino, true);
         return rc;
     }
 
@@ -191,7 +166,7 @@ int fs_unlink(struct fs *fs, const char *path)
         return rc;
     }
     if (le16(inode.i_links_count) <= 1u) {
-        return release_inode(fs, ino, false);
+        return file_release(fs, ino, false);
     }
     return add_links(fs, ino, -1);
 }
@@ -240,7 +215,7 @@ int fs_rmdir(struct fs *fs, const char *path)
     if (rc < 0) {
         return rc;
     }
-    rc = release_inode(fs, ino, true);
+    rc = file_release(fs, ino, true);
     if (rc < 0) {
         return rc;
     }
@@ -274,4 +249,9 @@ int fs_symlink(struct fs *fs, const char *target, const char *link_path,
                const struct fs_caller *who)
 {
     return do_symlink(fs, target, link_path, who->uid, who->gid);
+}
+
+int fs_rename(struct fs *fs, const char *old_path, const char *new_path, uint32_t flags)
+{
+    return do_rename(fs, old_path, new_path, flags);
 }

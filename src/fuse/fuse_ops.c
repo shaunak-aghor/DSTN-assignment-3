@@ -277,6 +277,16 @@ static int ext4_symlink(const char *target, const char *link_path)
     return rc;
 }
 
+static int ext4_rename(const char *from, const char *to, unsigned int flags)
+{
+    int rc = 0;
+
+    LOG_DEBUG("rename from=%s to=%s flags=0x%x", from, to, flags);
+    rc = fs_rename(current_fs(), from, to, (uint32_t)flags);
+    LOG_DEBUG("rename from=%s to=%s -> %d", from, to, rc);
+    return rc;
+}
+
 static const struct fuse_operations ops = {
     .init = ext4_init,
     .destroy = ext4_destroy,
@@ -294,6 +304,7 @@ static const struct fuse_operations ops = {
     .truncate = ext4_truncate,
     .link = ext4_link,
     .symlink = ext4_symlink,
+    .rename = ext4_rename,
 };
 
 const struct fuse_operations *ext4_fuse_ops(void)

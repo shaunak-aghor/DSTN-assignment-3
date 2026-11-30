@@ -519,3 +519,49 @@ int dir_is_empty(struct fs *fs, uint32_t dir_ino)
     }
     return 0;
 }
+
+int dir_set_dotdot(struct fs *fs, uint32_t dir_ino, uint32_t new_parent)
+{
+    struct ext4_inode dir;
+    uint32_t seed = 0;
+    uint64_t pblk = 0;
+    uint32_t len = 0;
+    uint32_t dot_len = 0;
+    uint8_t *buf = NULL;
+    int rc = 0;
+
+    rc = inode_read(fs, dir_ino, &dir);
+    if (rc < 0) {
+        return rc;
+    }
+    seed = dir_seed(fs, dir_ino, &dir);
+    rc = ext_map(fs, dir_ino, &dir, 0u, &pblk, &len);
+    if (rc == 0 && pblk == 0u) {
+        rc = -EIO;
+    }
+    if (rc < 0) {
+        return rc;
+    }
+
+    buf = malloc(fs->block_size);
+    if (buf == NULL) {
+        return -ENOMEM;
+    }
+    rc = read_dir_block(fs, seed, pblk, buf);
+
+    /* The first entry is "." and the second is ".." (dir_init, mkfs). */
+    if (rc == 0) {
+        dot_len = le16_at(buf + 4u);
+        if (dot_len < 12u || dot_len + 12u > usable_size(fs) || buf[dot_len + 6u] != 2u ||
+            memcmp(buf + dot_len + DIRENT_HEADER_SIZE, "..", 2) != 0) {
+            LOG_ERR("dir: no '..' entry in the first block of inode %u", dir_ino);
+            rc = -EIO;
+        }
+    }
+    if (rc == 0) {
+        set_le32(buf + dot_len, new_parent);
+        rc = write_dir_block(fs, seed, pblk, buf);
+    }
+    free(buf);
+    return rc;
+}
