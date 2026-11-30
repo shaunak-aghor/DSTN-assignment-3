@@ -172,6 +172,11 @@ static int add_in_block(uint8_t *buf, uint32_t limit, const char *name, uint32_t
         }
         off += rec_len;
     }
+    /* The rec_len values must add up to exactly the usable size (1.4). */
+    if (off != limit) {
+        LOG_ERR("dir: records end at %u, not at %u", off, limit);
+        return -EIO;
+    }
     return 0;
 }
 
@@ -363,6 +368,11 @@ static int remove_in_block(uint8_t *buf, uint32_t limit, const char *name, uint3
         prev_off = off;
         have_prev = true;
         off += rec_len;
+    }
+    /* The rec_len values must add up to exactly the usable size (1.4). */
+    if (off != limit) {
+        LOG_ERR("dir: records end at %u, not at %u", off, limit);
+        return -EIO;
     }
     return 0;
 }
