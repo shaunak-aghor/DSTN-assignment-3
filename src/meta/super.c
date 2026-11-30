@@ -5,6 +5,7 @@
 #include "byteorder.h"
 #include "csum.h"
 #include "fs.h"
+#include "inode.h"
 #include "log.h"
 
 #include <limits.h>
@@ -344,6 +345,112 @@ static int sb_recompute_free_counts(struct fs *fs)
     return 0;
 }
 
+/* True if every byte of the block is 0 (a bitmap block that was never written). */
+static bool block_all_zero(const uint8_t *block, uint32_t size)
+{
+    uint32_t i = 0;
+
+    for (i = 0; i < size; i++) {
+        if (block[i] != 0u) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/*
+ * Read one bitmap as it is on disk. A backup descriptor has the flags of mkfs, so
+ * a written bitmap is used as it is and its UNINIT flag is cleared; an all-zero one
+ * with UNINIT set was never initialized and is built by bmp_load_*.
+ */
+static int read_bitmap_raw(struct fs *fs, uint32_t g, bool inodes, uint8_t *bitmap)
+{
+    struct ext4_group_desc *gd = &fs->gd[g];
+    uint16_t flags = le16(gd->bg_flags);
+    uint16_t uninit = EXT4_BG_BLOCK_UNINIT;
+    uint32_t blk = gd_block_bitmap(fs, g);
+    int rc = 0;
+
+    if (inodes) {
+        uninit = EXT4_BG_INODE_UNINIT;
+        blk = gd_inode_bitmap(fs, g);
+    }
+    rc = bdev_read(&fs->dev, blk, bitmap);
+    if (rc < 0) {
+        return rc;
+    }
+    if (block_all_zero(bitmap, fs->block_size) && (flags & uninit) != 0u) {
+        if (inodes) {
+            return bmp_load_inode(fs, g, bitmap);
+        }
+        return bmp_load_block(fs, g, bitmap);
+    }
+    set_le16(&gd->bg_flags, (uint16_t)(flags & ~uninit));
+    return 0;
+}
+
+/*
+ * The descriptors came from a backup (written by mkfs, so old): rebuild every
+ * group's flags, directory count, unused inodes and bitmap checksums from the disk.
+ */
+static int rebuild_groups_from_disk(struct fs *fs)
+{
+    uint32_t inodes_per_group = le32(fs->sb.s_inodes_per_group);
+    uint32_t block_bytes = le32(fs->sb.s_blocks_per_group) / 8u;
+    uint32_t inode_bytes = inodes_per_group / 8u;
+    uint8_t *blocks = malloc(fs->block_size);
+    uint8_t *inodes = malloc(fs->block_size);
+    uint32_t g = 0;
+    int rc = 0;
+
+    if (blocks == NULL || inodes == NULL) {
+        free(blocks);
+        free(inodes);
+        return -ENOMEM;
+    }
+    for (g = 0; g < fs->n_groups && rc == 0; g++) {
+        struct ext4_group_desc *gd = &fs->gd[g];
+        uint32_t dirs = 0;
+        uint32_t last_used = 0;
+        bool any_used = false;
+        uint32_t bit = 0;
+
+        rc = read_bitmap_raw(fs, g, false, blocks);
+        if (rc == 0) {
+            rc = read_bitmap_raw(fs, g, true, inodes);
+        }
+        for (bit = 0; rc == 0 && bit < inodes_per_group; bit++) {
+            struct ext4_inode inode;
+            uint32_t ino = g * inodes_per_group + bit + 1u;
+
+            if (!bmp_test(inodes, bit)) {
+                continue;
+            }
+            any_used = true;
+            last_used = bit;
+            if (inode_read(fs, ino, &inode) == 0 && inode_is_dir(&inode)) {
+                dirs++;
+            }
+        }
+        if (rc < 0) {
+            break;
+        }
+        set_le16(&gd->bg_used_dirs_count_lo, (uint16_t)dirs);
+        if (any_used) {
+            set_le16(&gd->bg_itable_unused_lo, (uint16_t)(inodes_per_group - last_used - 1u));
+        } else {
+            set_le16(&gd->bg_itable_unused_lo, (uint16_t)inodes_per_group);
+        }
+        if (fs->has_csum) {
+            csum_block_bitmap_set(fs->fs_seed, blocks, block_bytes, gd);
+            csum_inode_bitmap_set(fs->fs_seed, inodes, inode_bytes, gd);
+        }
+    }
+    free(blocks);
+    free(inodes);
+    return rc;
+}
+
 int sb_restore_from_backup(struct fs *fs)
 {
     static const uint32_t block_sizes[] = {1024u, 2048u, 4096u};
@@ -439,9 +546,22 @@ int sb_restore_from_backup(struct fs *fs)
                     continue;
                 }
 
-                rc = gdt_load_backup(&candidate_fs, (uint32_t)group);
+                /*
+                 * The primary descriptors are newer than any backup (only mkfs,
+                 * resize2fs and e2fsck write backups), so they are used when their
+                 * checksums are right; otherwise the backup, rebuilt from the disk.
+                 */
+                rc = gdt_load(&candidate_fs);
                 if (rc < 0) {
-                    LOG_WARN("superblock restore: backup GDT in group %llu is invalid: %d",
+                    LOG_WARN("superblock restore: primary descriptors are damaged; "
+                             "using the backup in group %llu", (unsigned long long)group);
+                    rc = gdt_load_backup(&candidate_fs, (uint32_t)group);
+                    if (rc == 0) {
+                        rc = rebuild_groups_from_disk(&candidate_fs);
+                    }
+                }
+                if (rc < 0) {
+                    LOG_WARN("superblock restore: descriptors for group %llu are invalid: %d",
                              (unsigned long long)group, rc);
                     gdt_free(&candidate_fs);
                     continue;
