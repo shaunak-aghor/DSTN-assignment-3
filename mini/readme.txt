@@ -28,6 +28,32 @@ Backup tool usage (only run when image is not mounted):
   ./build/ext4backup save test.img backup.bin
   ./build/ext4backup restore backup.bin restored.img
 
+Simple commands to test the filesystem (once mounted on mnt):
+
+  ls -la mnt
+  df -h mnt
+  mkdir mnt/testdir
+  echo "hello ext4" > mnt/testdir/file.txt
+  cat mnt/testdir/file.txt
+  truncate -s 5 mnt/testdir/file.txt
+  ln mnt/testdir/file.txt mnt/testdir/hard.txt
+  ln -s file.txt mnt/testdir/sym.txt
+  readlink mnt/testdir/sym.txt
+  mv mnt/testdir/file.txt mnt/testdir/renamed.txt
+  chmod 600 mnt/testdir/renamed.txt
+  rm mnt/testdir/sym.txt mnt/testdir/hard.txt mnt/testdir/renamed.txt
+  rmdir mnt/testdir
+
+After unmounting with fusermount3 -u mnt, check that the image is still valid:
+
+  e2fsck -fn test.img
+
+You can also test backup and restore after unmounting:
+
+  ./build/ext4backup save test.img backup.bin
+  ./build/ext4backup restore backup.bin restored.img
+  e2fsck -fn restored.img
+
 
 What is implemented
 -------------------
