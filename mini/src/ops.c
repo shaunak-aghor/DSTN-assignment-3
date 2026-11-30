@@ -205,7 +205,7 @@ int op_truncate(const char *path, off_t size)
     return iwrite(ino, in);
 }
 
-// common helper for create/mkdir/symlink
+// helper for create/mkdir/symlink
 static int make(const char *path, mode_t mode, uid_t uid, gid_t gid, uint8_t *in,
                 uint32_t *ino, uint32_t *dir, char *name)
 {
@@ -376,7 +376,7 @@ int op_rename(const char *from, const char *to)
     if (rc < 0)
         return rc;
     dir_remove(fdir, fname);
-    // fix .. entry if directory moved to another parent
+    // fix the .. entry if directory moved to another parent
     if (S_ISDIR(r16(in, 0)) && fdir != tdir) {
         dir_set_parent(ino, tdir);
         add_links(fdir, -1);

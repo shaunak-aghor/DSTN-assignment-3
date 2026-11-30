@@ -22,9 +22,11 @@ static int save(const char *image, const char *out)
         fprintf(stderr, "the journal is not empty: mount and unmount the image first\n");
         return 1;
     }
+
     f = fopen(out, "wb");
     if (!f)
         return 1;
+        
     total = r32(F.sb, 4);
     fwrite("EXT4BKP1", 1, 8, f);
     fwrite(&total, 4, 1, f);

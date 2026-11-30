@@ -1,7 +1,7 @@
 #ifndef DISK_H
 #define DISK_H
 
-// low level image I/O, superblock, inodes, bitmaps, and extents
+// image I/O, superblock, inodes, bitmaps, and extents
 
 #include "ext4.h"
 

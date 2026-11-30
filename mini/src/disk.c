@@ -343,7 +343,7 @@ uint32_t ialloc(int is_dir)
             w32(F.sb, 16, r32(F.sb, 16) - 1);
             if (is_dir)
                 w16(d, 16, r16(d, 16) + 1);
-            // bump unused inodes count so e2fsck doesnt complain
+            // bump unused inodes count
             if (i >= F.ipg - r16(d, 28))
                 w16(d, 28, F.ipg - i - 1);
             return g * F.ipg + i + 1;
@@ -380,7 +380,7 @@ void set_isize(uint8_t *in, uint64_t size)
     w32(in, 108, (uint32_t)(size >> 32));
 }
 
-// lookup physical block for lblk from inline extents (0 = hole)
+// lookup physical block for lblk from inline extents (0 means hole)
 uint32_t bmap(const uint8_t *in, uint32_t lblk)
 {
     const uint8_t *h = in + 40;

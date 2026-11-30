@@ -11,7 +11,6 @@
 #include "disk.h"
 #include "journal.h"
 
-// mutating callbacks call fs_done at end so each op is 1 txn
 
 // log operation outcome to stderr and return status
 static int report(int rc, const char *what, const char *path)
@@ -220,7 +219,7 @@ int main(int argc, char *argv[])
         fprintf(stderr, "cannot mount %s\n", argv[1]);
         return 1;
     }
-    // strip image arg and pass -s and default_permissions to fuse
+
     args[n++] = argv[0];
     for (int i = 2; i < argc; i++)
         args[n++] = argv[i];

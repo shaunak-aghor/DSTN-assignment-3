@@ -16,7 +16,7 @@
 #define EXTENTS_FL 0x80000
 #define MAX_TX 200
 
-// little-endian helpers at byte offest
+//little-endian helpers at byte offest
 static inline uint32_t r32(const void *p, int off) { uint32_t v; memcpy(&v, (const uint8_t *)p + off, 4); return v; }
 static inline uint16_t r16(const void *p, int off) { uint16_t v; memcpy(&v, (const uint8_t *)p + off, 2); return v; }
 static inline void w32(void *p, int off, uint32_t v) { memcpy((uint8_t *)p + off, &v, 4); }

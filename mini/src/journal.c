@@ -25,7 +25,7 @@ int mread(uint32_t blk, void *buf)
     return bread(blk, buf);
 }
 
-// stage modified metadata block in current txn
+// stage modified metadata block in current transaction
 int mwrite(uint32_t blk, const void *buf)
 {
     int i = 0;
@@ -67,7 +67,7 @@ static void header(uint8_t *blk, uint32_t type)
     wb32(blk, 8, F.tid);
 }
 
-// replay committed txn from journal if present, returns 1 if anything replayed
+// replay committed txn from journal if present, returns 1 if anything is replayed
 static int recover(void)
 {
     uint8_t desc[BS], buf[BS];
@@ -132,7 +132,7 @@ int jnl_open(void)
     return 0;
 }
 
-// write txn to journal, checkpoint blocks home, then clear log
+// write transaction to the journal, checkpoint blocks home, then clear log
 static int commit(void)
 {
     uint8_t blk0[BS], desc[BS], cblk[BS];

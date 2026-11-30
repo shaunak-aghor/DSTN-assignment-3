@@ -168,7 +168,7 @@ int dir_init(uint32_t dir, uint32_t parent)
     return dir_write(dir, p, buf);
 }
 
-// update .. pointer in dir
+// update the .. pointer in dir
 int dir_set_parent(uint32_t dir, uint32_t parent)
 {
     uint8_t in[ISIZE], buf[BS];
