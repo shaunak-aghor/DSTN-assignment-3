@@ -66,7 +66,8 @@ int jnl_unload(struct fs *fs);
  * Start a transaction (tx_begin). Without a loaded journal this does nothing and
  * returns 0. Returns -ENOMEM if the rollback copies cannot be made, and -EROFS after
  * a failed log write (like JBD2's journal abort): the log on disk is then left as it
- * is, s_start is never cleared, and the next mount replays it. A caller that gets an
+ * is and s_start is never cleared, so the next mount must replay it before use
+ * (jnl_recover, issue #38; until then the mount refuses it). A caller that gets an
  * error must not change anything.
  */
 int jnl_begin(struct fs *fs);

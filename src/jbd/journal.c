@@ -168,7 +168,7 @@ int jnl_unload(struct fs *fs)
         return 0;
     }
     if (j->failed) {
-        /* Keep the log as it is: s_start stays, and the next mount replays it. */
+        /* Keep the log as it is: s_start stays, so the log must be replayed first. */
         LOG_ERR("journal: failed earlier; the log is left for recovery");
         rc = -EIO;
     } else if (!fs->readonly) {
@@ -214,7 +214,8 @@ int jnl_begin(struct fs *fs)
 /*
  * A write to the log failed, so its state on disk is unknown (JBD2's journal abort).
  * No more transactions: jnl_begin returns -EROFS, and the log is never marked empty,
- * so the next mount replays whatever was committed.
+ * so the committed transactions survive: the next mount sees s_start != 0 and must
+ * replay the log first (jnl_recover, issue #38; until then the mount refuses it).
  */
 static void jnl_fail(struct fs *fs, uint32_t tid, int rc)
 {
@@ -471,7 +472,7 @@ int jnl_commit(struct fs *fs)
     j->next_tid = tid + 1u;
     end_transaction(j);
     if (rc < 0) {
-        /* The log on disk is complete; a remount replays it. */
+        /* The log on disk is complete; replaying it at the next mount finishes it. */
         jnl_fail(fs, tid, rc);
         return rc;
     }
