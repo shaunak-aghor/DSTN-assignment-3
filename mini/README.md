@@ -22,6 +22,167 @@ mini/
     └── ext4backup.c    backup of the used blocks -> build/ext4backup
 ```
 
+## What is implemented
+
+### Mount and unmount (`disk.c`, `journal.c`)
+
+The mount runs these steps in order before FUSE starts:
+
+1. **`fs_load`** opens the image and reads the 1024-byte superblock at byte 1024. `sb_ok` checks
+   the magic number `0xEF53` and the superblock's CRC32C. It then reads the geometry (blocks per
+   group, inodes per group, number of groups), the checksum seed (CRC32C of the file system
+   UUID), and the group descriptor table at block 1.
+2. **`restore_sb`** runs if the superblock is damaged. It looks for the backup superblock in
+   group 1 (trying 8192, 16384 and 32768 blocks per group), checks its magic number, checksum
+   and group number, sets its group number to 0 and writes it as the new primary copy. The
+   backup's free counts are old, so they are summed again from the group descriptors.
+3. **`jnl_open`** reads the journal inode (inode 8) and the journal superblock (journal block 0),
+   checks the JBD2 magic `0xC03B3998`, and calls `recover`. It then switches the journal to the
+   CSUM_V3 checksum format, which `e2fsck` expects on an image with `metadata_csum`.
+4. **`fs_open`** sets the "needs recovery" flag in the superblock while the image is mounted.
+5. **`fs_close`** (called when FUSE unmounts) clears that flag again and closes the image.
+
+### Checksums (`disk.c`, `dir.c`)
+
+Every metadata structure the code writes gets its CRC32C checksum, so `e2fsck` accepts the image:
+
+| Structure | Function | What is checksummed |
+|---|---|---|
+| superblock | `sb_csum` | the first 1020 bytes |
+| group descriptor | `gd_csum` | seed + group number + the 32-byte descriptor (low 16 bits kept) |
+| block and inode bitmaps | `store_bitmap` | seed + the bitmap bytes of one group (low 16 bits in the descriptor) |
+| inode | `iwrite` | inode seed (seed + inode number + generation) + the 256-byte inode |
+| directory block | `dir_write` | inode seed of the directory + the block, stored in a 12-byte tail entry |
+| journal superblock, descriptor, commit block, logged copies | `jsb_write`, `commit` | JBD2 CSUM_V3 rules |
+
+`crc32c` computes CRC32C bit by bit (no lookup table), without the final inversion, as ext4 uses it.
+
+### Block layer (`disk.c`, `journal.c`)
+
+- **`bread` / `bwrite`** read and write one 4 KiB block of the image with `pread` / `pwrite`.
+  File data uses these directly.
+- **`mread` / `mwrite`** are for metadata. `mwrite` does not write to the disk: it keeps a copy
+  of the block in the running transaction. `mread` returns the transaction's copy if there is
+  one, otherwise the block on disk. So an operation always sees its own changes, and nothing
+  reaches the disk before the commit.
+
+### Inodes (`disk.c`)
+
+- **`iread` / `iwrite`** find the inode in its group's inode table (`ipos`: group =
+  (ino - 1) / inodes per group, then block and offset in the table) and read or write the
+  256 bytes. `iwrite` sets the inode checksum first.
+- **`isize` / `set_isize`** read and write the 64-bit file size (low and high halves).
+
+### Allocation (`disk.c`)
+
+- **`load_bitmap`** returns a group's block or inode bitmap. A group that mkfs left
+  uninitialised (`BLOCK_UNINIT` / `INODE_UNINIT` flag) has no bitmap on disk yet, so it is built
+  in memory: the superblock backup, descriptor block, both bitmaps and the inode table are marked
+  used, and the padding bits after the last block or inode are set to 1.
+- **`store_bitmap`** writes a bitmap, sets its checksum in the descriptor and clears the UNINIT
+  flag.
+- **`balloc(goal)`** allocates one block. It starts at the goal (usually the block after the
+  file's previous block, so files stay contiguous), searches that group and then the next ones,
+  skipping full groups. It updates the bitmap, the group's free count and the superblock's free
+  count.
+- **`bfree(blk, len)`** frees a run of blocks in one group and adds them back to both counts.
+- **`ialloc(is_dir)`** takes the first free inode, updates the free counts, the directory count
+  of the group, and the group's "unused inodes" mark (inodes past it are never checked by
+  `e2fsck`, so it must move when a new inode is used).
+- **`ifree`** does the reverse.
+
+### Extents (`disk.c`)
+
+A file's blocks are described by extents stored directly in the inode (`i_block`, depth 0):
+up to 4 extents, each mapping a run of up to 32768 logical blocks to contiguous physical
+blocks.
+
+- **`bmap(inode, lblk)`** returns the physical block for a logical block, or 0 for a hole.
+- **`ext_add(inode, lblk, pblk)`** maps one more block. If it continues the last extent
+  (both logically and physically) the extent just grows by one; otherwise a new extent is
+  inserted in sorted order. It also updates the inode's block count.
+- **`ext_truncate(inode, n)`** frees every block at or after logical block `n`: whole extents
+  are freed and removed, and an extent that crosses `n` is shortened.
+
+### Directories and paths (`dir.c`)
+
+Directories are linear: a list of entries (inode, record length, name length, type, name) in
+4 KiB blocks, each block ending with a checksum tail.
+
+- **`dir_iter`** calls a function for every entry of a directory (used by `readdir`, lookup and
+  the "is it empty" check).
+- **`dir_lookup`** finds a name and returns its inode number.
+- **`dir_add`** looks for an entry with enough unused space after its name, splits it, and puts
+  the new entry there. If no block has room, it allocates a new block for the directory.
+- **`dir_remove`** removes an entry by giving its space to the previous entry in the block (or,
+  if it is the first entry, by setting its inode to 0).
+- **`dir_init`** creates the first block of a new directory with `.` and `..`.
+- **`dir_set_parent`** changes `..` when a directory moves to another parent.
+- **`resolve`** walks a path from the root directory, one name at a time.
+- **`resolve_parent`** splits a path into its parent directory's inode and the last name.
+
+### File operations (`ops.c`, called from the FUSE callbacks in `main.c`)
+
+| Operation | What it does |
+|---|---|
+| `op_getattr` | fills `stat` from the inode: type and permissions, link count, owner, size, blocks, and the three times with nanoseconds |
+| `readdir` | lists every entry through `dir_iter` |
+| `op_read` | copies data block by block; holes and bytes past the end of the file read as zeros |
+| `op_write` | writes block by block; a hole gets a new block next to the previous one (`balloc` + `ext_add`); a partial block is read, changed and written back; grows the size and sets mtime and ctime |
+| `op_truncate` | frees the blocks past the new size, zeroes the rest of the last block, sets the size (also used for `open` with `O_TRUNC`) |
+| `op_create` | allocates an inode (regular file, owner from the caller, empty extent header) and adds its name |
+| `op_mkdir` | same for a directory, plus its first block with `.` and `..`, and one more link for the parent |
+| `op_unlink` | removes the name and lowers the link count; at 0 the inode and its blocks are freed |
+| `op_rmdir` | checks that the directory is empty, removes the name, frees it, and lowers the parent's link count |
+| `op_rename` | removes the target if it exists, adds the new name, removes the old one; a directory moved to another parent gets a new `..` and both parents' link counts change |
+| `op_link` | adds a second name for a file and raises its link count |
+| `op_symlink` | creates a "fast" symlink: the target is stored inside the inode itself |
+| `op_readlink` | returns the target (fast links from the inode, slow links made by other tools from their block) |
+| `op_chmod` | changes the permission bits, keeps the file type |
+| `op_chown` | changes the owner and/or group (32-bit ids, both halves) |
+| `op_utimens` | sets atime and mtime, including "now" and "leave unchanged" |
+| `statfs` | block and inode totals and free counts from the superblock (used by `df`) |
+
+New inodes, directories and files get the caller's uid and gid. `-o default_permissions` makes
+the kernel check permissions, and `-s` runs the daemon single-threaded.
+
+### Journal (`journal.c`)
+
+Each FUSE callback that changes the image ends with **`fs_done`**: if the operation succeeded,
+its transaction is committed; if it failed, the transaction's blocks are dropped and the
+superblock and descriptors are read back from the disk, so nothing of it remains.
+
+**`commit`** works in four steps:
+
+1. The changed group descriptors and the superblock are added to the transaction with fresh
+   checksums. File data, already written, is flushed (`fsync`). The journal superblock gets
+   `s_start` (where the log starts) and the transaction number.
+2. A descriptor block (one tag per metadata block: home block number, flags, checksum) and the
+   copies of the blocks are written into the log, then flushed.
+3. The commit block is written and flushed. From here on the operation is durable.
+4. Checkpoint: every block is written to its real place, flushed, and the journal superblock
+   says "log empty" again (`s_start = 0`).
+
+**`recover`** runs at mount. If `s_start` is not 0, a crash happened during a commit. If the
+descriptor and the commit block with the expected sequence number are both there, the logged
+copies are written to their real places. If the commit block is missing, the transaction never
+happened and is ignored. Either way the log is then marked empty.
+
+### Logging (`main.c`, `disk.c`, `journal.c`)
+
+Everything is printed to stderr in plain words: the superblock and journal checks at mount, each
+operation with its result (`create file /a: ok`, `remove directory /d: Directory not empty`),
+read and write sizes, every commit, replays, superblock restores, and the unmount.
+
+### Backup tool (`ext4backup.c`)
+
+- **`save`** loads the superblock and descriptors (read-only), refuses an image whose journal is
+  not empty, then goes through every group's block bitmap and writes each used block as
+  (block number, 4096 bytes) after a small header. Free blocks are skipped, so the backup is
+  about as big as the used space.
+- **`restore`** creates an image of the original size (all zeros) and writes every saved block
+  back to its place.
+
 ## 1. Install the tools (once)
 
 ```console
@@ -190,10 +351,23 @@ debugfs -R "ls -l /" copy.img
 | `Transport endpoint is not connected` | the daemon died: `fusermount3 -u mnt` |
 | `Device or resource busy` | a shell is inside `mnt`: `cd` out, then unmount |
 
-## Limits
+## What is not implemented, and why
 
-- 4 KiB blocks and 256-byte inodes only (the format `make image` creates).
-- At most 4 extents per file (no extent tree), so large fragmented files fail with `EFBIG`.
-- New symlinks up to 59 characters.
-- The log holds at most one transaction; recovery replays only this program's log.
-- No orphan list and no revoke records.
+| Not implemented | Why |
+|---|---|
+| **Extent trees** (more than 4 extents per file) | Index blocks, splitting and merging tree nodes would roughly double the extent code. With `balloc` keeping files contiguous, 4 extents cover normal files; a badly fragmented file fails with `EFBIG`. |
+| **Slow symlinks** (creating targets of 60+ characters) | They need a data block and extent like a file. Fast links cover normal paths; long targets give `ENAMETOOLONG`. Reading slow links made by other tools does work. |
+| **Hashed directories** (`dir_index`) | The hash tree is a large separate structure. The image is made with `^dir_index`, and linear search is fine for small directories. |
+| **Several transactions in the log** | Every operation is checkpointed right after its commit, so the log holds at most one transaction. This removes the need for a checkpoint list, wrap-around, and the "freed block reused before checkpoint" problem (quarantine). It costs more writes per operation. |
+| **Revoke records** | They are only needed when the log holds several transactions and a freed block is reused; with one transaction at a time that cannot happen. |
+| **Replaying logs written by Linux or `debugfs`** | Recovery reads only the format this program writes (one descriptor, CSUM_V3 tags, no escaping, no revokes). An image with a foreign log should be fixed with `e2fsck` first. |
+| **Escaped blocks in the log** | A metadata block starting with the JBD2 magic number would need escaping; ext4 metadata practically never does, so it is skipped. |
+| **Orphan list** (deleting a file that is still open) | The high-level FUSE API already handles this: it renames an open file to `.fuse_hidden...` and deletes it at the last close. A crash in between leaves that hidden file, which `e2fsck` or a later `rm` cleans up. |
+| **Atomic rename flags** (`RENAME_NOREPLACE`, `RENAME_EXCHANGE`) | Rarely used; they return `EINVAL`. |
+| **Moving a directory into its own subdirectory check** | Not checked; the common `mv` cases work. The kernel rejects most of these cases itself. |
+| **Timestamps after 2038** | The two extra epoch bits are not set; times are stored as 32-bit seconds plus nanoseconds. |
+| **Updating the backup superblocks** | Linux does not update them either during normal use; only the primary copy is written. |
+| **Rebuilding a damaged group descriptor table** | Restore copies the superblock only; the primary descriptor table is assumed to be intact. |
+| **Extended attributes, ACLs, inline data, `flex_bg`, 64-bit, other block or inode sizes** | Turned off when the image is made (`make image`); supporting them is not needed for the assignment. |
+| **Multithreading** | The daemon runs with `-s` (one request at a time), so there are no locks. |
+| **Detailed error handling** | Most I/O errors on a healthy image file cannot happen, so many return values are not checked. A failed operation still drops its whole transaction. |
