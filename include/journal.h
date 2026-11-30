@@ -28,6 +28,7 @@ struct journal {
     journal_superblock_t jsb;    /* journal superblock (big-endian fields) */
 
     bool in_tx;                  /* a transaction is running */
+    bool failed;                 /* a log write failed: no more commits (see jnl_begin) */
     struct bc_list tx;           /* metadata blocks of the running transaction */
     struct bc_list checkpoint;   /* committed blocks that are not home yet */
 
@@ -39,6 +40,7 @@ struct journal {
     struct quarantine_range *quarantine;
     uint32_t quarantine_count;
     uint32_t quarantine_capacity;
+    uint32_t tx_quarantine_start; /* ranges from here on belong to the open transaction */
 
     /* Testing: checkpoint after every commit (presentation 2.4, "eager mode"). */
     bool eager_checkpoint;
@@ -60,26 +62,38 @@ int jnl_load(struct fs *fs, uint64_t *map, uint32_t count);
  */
 int jnl_unload(struct fs *fs);
 
-/* Start a transaction (tx_begin). Without a loaded journal this does nothing. */
-void jnl_begin(struct fs *fs);
+/*
+ * Start a transaction (tx_begin). Without a loaded journal this does nothing and
+ * returns 0. Returns -ENOMEM if the rollback copies cannot be made, and -EROFS after
+ * a failed log write (like JBD2's journal abort): the log on disk is then left as it
+ * is, s_start is never cleared, and the next mount replays it. A caller that gets an
+ * error must not change anything.
+ */
+int jnl_begin(struct fs *fs);
 
 /*
  * Commit the running transaction (presentation 2.3, "Commit in pseudocode"):
  * flush the data, write a descriptor and the escaped copies, flush, write the commit
  * block, flush. The copies move to the checkpoint list. Checkpoints first when the
- * log has no room. Returns 0 or a negative errno.
+ * log has no room. Returns 0 or a negative errno. If a write to the log fails, the
+ * journal is marked failed (see jnl_begin). A failed eager checkpoint is only
+ * logged: the operation itself is committed, and the blocks stay for the next one.
  */
 int jnl_commit(struct fs *fs);
 
 /*
- * Drop the running transaction: nothing of it reaches the disk, and the in-memory
- * superblock and group descriptors return to their state at jnl_begin.
+ * Drop the running transaction: its staged metadata never reaches the disk, the
+ * in-memory superblock and group descriptors return to their state at jnl_begin,
+ * and its quarantine ranges are dropped. File data is not staged (ordered mode), so
+ * data blocks that were already written stay written; only metadata is undone.
  */
 void jnl_abort(struct fs *fs);
 
 /*
  * Checkpoint (presentation 2.4): write every committed block home, flush, mark the
- * log empty (s_start = 0), flush, empty the quarantine. Returns 0 or a negative errno.
+ * log empty (s_start = 0), flush, empty the quarantine. Ranges freed by a transaction
+ * that is still open stay quarantined: its copies are not home yet. Returns 0 or a
+ * negative errno; -EIO after the journal failed.
  */
 int jnl_checkpoint(struct fs *fs);
 
@@ -88,6 +102,12 @@ int jnl_quarantine_add(struct fs *fs, uint64_t start, uint32_t len);
 
 /* True if blk was freed since the last checkpoint and must not be reused yet. */
 bool jnl_is_quarantined(const struct fs *fs, uint64_t blk);
+
+/*
+ * True if committed transactions freed blocks that a checkpoint would release.
+ * The allocator checkpoints and tries again when such blocks make the disk look full.
+ */
+bool jnl_has_committed_quarantine(const struct fs *fs);
 
 /* Number of journal blocks a transaction of n metadata blocks needs. */
 uint32_t jnl_blocks_needed(const struct fs *fs, uint32_t n);

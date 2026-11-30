@@ -110,6 +110,7 @@ int jnl_load(struct fs *fs, uint64_t *map, uint32_t count)
     struct journal *j = &fs->jnl;
     uint8_t *block = NULL;
     uint32_t incompat = 0;
+    uint32_t compat = 0;
     const char *eager = getenv("EXT4FUSE_EAGER_CHECKPOINT");
     int rc = 0;
 
@@ -134,12 +135,18 @@ int jnl_load(struct fs *fs, uint64_t *map, uint32_t count)
     j->next_tid = be32(j->jsb.s_sequence);
     j->csum_seed = crc32c(~0u, j->jsb.s_uuid, UUID_SIZE);
     j->eager_checkpoint = eager != NULL && eager[0] == '1';
+    j->failed = false;
+    j->tx_quarantine_start = 0;
     j->loaded = true;
 
     /* Our log uses the CSUM_V3 format (presentation 2.3, "Descriptor block and tags"). */
     incompat = be32(j->jsb.s_feature_incompat);
     if ((incompat & JBD2_FEATURE_INCOMPAT_CSUM_V3) == 0u && !fs->readonly) {
+        /* Only one checksum version may be set, or e2fsck refuses the journal. */
+        incompat = incompat & ~JBD2_FEATURE_INCOMPAT_CSUM_V2;
         set_be32(&j->jsb.s_feature_incompat, incompat | JBD2_FEATURE_INCOMPAT_CSUM_V3);
+        compat = be32(j->jsb.s_feature_compat);
+        set_be32(&j->jsb.s_feature_compat, compat & ~JBD2_FEATURE_COMPAT_CHECKSUM);
         j->jsb.s_checksum_type = JBD2_CRC32C_CHKSUM;
         rc = jsb_write(fs);
         if (rc < 0) {
@@ -160,7 +167,11 @@ int jnl_unload(struct fs *fs)
     if (!j->loaded) {
         return 0;
     }
-    if (!fs->readonly) {
+    if (j->failed) {
+        /* Keep the log as it is: s_start stays, and the next mount replays it. */
+        LOG_ERR("journal: failed earlier; the log is left for recovery");
+        rc = -EIO;
+    } else if (!fs->readonly) {
         rc = jnl_checkpoint(fs);
     }
     free(j->map);
@@ -177,21 +188,39 @@ int jnl_unload(struct fs *fs)
 
 /* ------------------------------------------------------------ transactions */
 
-void jnl_begin(struct fs *fs)
+int jnl_begin(struct fs *fs)
 {
     struct journal *j = &fs->jnl;
     size_t gd_bytes = (size_t)fs->n_groups * sizeof(struct ext4_group_desc);
 
     if (!j->loaded || fs->readonly) {
-        return;
+        return 0;
+    }
+    if (j->failed) {
+        return -EROFS;
     }
     /* Keep copies, so jnl_abort can undo the in-memory counts of a failed operation. */
-    j->saved_sb = fs->sb;
     j->saved_gd = malloc(gd_bytes);
-    if (j->saved_gd != NULL) {
-        memcpy(j->saved_gd, fs->gd, gd_bytes);
+    if (j->saved_gd == NULL) {
+        return -ENOMEM;
     }
+    memcpy(j->saved_gd, fs->gd, gd_bytes);
+    j->saved_sb = fs->sb;
+    j->tx_quarantine_start = j->quarantine_count;
     j->in_tx = true;
+    return 0;
+}
+
+/*
+ * A write to the log failed, so its state on disk is unknown (JBD2's journal abort).
+ * No more transactions: jnl_begin returns -EROFS, and the log is never marked empty,
+ * so the next mount replays whatever was committed.
+ */
+static void jnl_fail(struct fs *fs, uint32_t tid, int rc)
+{
+    LOG_ERR("journal: commit of transaction %u failed: %d; no more writes until remount",
+            tid, rc);
+    fs->jnl.failed = true;
 }
 
 static void end_transaction(struct journal *j)
@@ -212,9 +241,9 @@ void jnl_abort(struct fs *fs)
     }
     /* Nothing of the transaction reached the disk; undo the in-memory changes too. */
     fs->sb = j->saved_sb;
-    if (j->saved_gd != NULL) {
-        memcpy(fs->gd, j->saved_gd, gd_bytes);
-    }
+    memcpy(fs->gd, j->saved_gd, gd_bytes);
+    /* Its frees did not happen, so its quarantine ranges go too. */
+    j->quarantine_count = j->tx_quarantine_start;
     LOG_DEBUG("journal: transaction aborted (%u blocks dropped)", j->tx.count);
     end_transaction(j);
 }
@@ -392,6 +421,11 @@ int jnl_commit(struct fs *fs)
 
     /* Ordered mode: the data blocks are on disk before the commit. */
     rc = bdev_flush(&fs->dev);
+    if (rc < 0) {
+        LOG_ERR("journal: data flush before transaction %u failed: %d", tid, rc);
+        jnl_abort(fs);
+        return rc;
+    }
 
     /* Descriptor + copies, as many descriptors as needed. */
     start = j->head;
@@ -418,7 +452,8 @@ int jnl_commit(struct fs *fs)
         rc = bdev_flush(&fs->dev);
     }
     if (rc < 0) {
-        LOG_ERR("journal: commit of transaction %u failed: %d", tid, rc);
+        /* A commit block may or may not be on disk: never reuse this place or tid. */
+        jnl_fail(fs, tid, rc);
         jnl_abort(fs);
         return rc;
     }
@@ -433,11 +468,17 @@ int jnl_commit(struct fs *fs)
     if (rc == 0) {
         rc = move_to_checkpoint(fs);
     }
-    LOG_DEBUG("journal: committed transaction %u (%u blocks)", tid, count);
     j->next_tid = tid + 1u;
     end_transaction(j);
-    if (rc == 0 && j->eager_checkpoint) {
-        rc = jnl_checkpoint(fs);
+    if (rc < 0) {
+        /* The log on disk is complete; a remount replays it. */
+        jnl_fail(fs, tid, rc);
+        return rc;
     }
-    return rc;
+    LOG_DEBUG("journal: committed transaction %u (%u blocks)", tid, count);
+    if (j->eager_checkpoint && jnl_checkpoint(fs) < 0) {
+        /* The operation is committed; the blocks stay for the next checkpoint. */
+        LOG_WARN("journal: eager checkpoint after transaction %u failed", tid);
+    }
+    return 0;
 }

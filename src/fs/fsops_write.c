@@ -249,7 +249,10 @@ ssize_t fs_write(struct fs *fs, uint32_t ino, const char *buf, size_t size, off_
     if (off < 0) {
         return -EINVAL;
     }
-    jnl_begin(fs);
+    rc = jnl_begin(fs);
+    if (rc < 0) {
+        return rc;
+    }
     done = file_write(fs, ino, buf, size, (uint64_t)off);
     if (done < 0) {
         jnl_abort(fs);
@@ -270,7 +273,10 @@ int fs_truncate(struct fs *fs, uint32_t ino, off_t size)
     if (size < 0) {
         return -EINVAL;
     }
-    jnl_begin(fs);
+    rc = jnl_begin(fs);
+    if (rc < 0) {
+        return rc;
+    }
     rc = file_truncate(fs, ino, (uint64_t)size);
     return finish_tx(fs, rc);
 }
@@ -279,7 +285,10 @@ int fs_link(struct fs *fs, const char *existing_path, const char *new_path)
 {
     int rc = 0;
 
-    jnl_begin(fs);
+    rc = jnl_begin(fs);
+    if (rc < 0) {
+        return rc;
+    }
     rc = do_link(fs, existing_path, new_path);
     return finish_tx(fs, rc);
 }
@@ -289,7 +298,10 @@ int fs_symlink(struct fs *fs, const char *target, const char *link_path,
 {
     int rc = 0;
 
-    jnl_begin(fs);
+    rc = jnl_begin(fs);
+    if (rc < 0) {
+        return rc;
+    }
     rc = do_symlink(fs, target, link_path, who->uid, who->gid);
     return finish_tx(fs, rc);
 }
@@ -298,7 +310,10 @@ int fs_rename(struct fs *fs, const char *old_path, const char *new_path, uint32_
 {
     int rc = 0;
 
-    jnl_begin(fs);
+    rc = jnl_begin(fs);
+    if (rc < 0) {
+        return rc;
+    }
     rc = do_rename(fs, old_path, new_path, flags);
     return finish_tx(fs, rc);
 }
@@ -436,7 +451,10 @@ int fs_create(struct fs *fs, const char *path, uint32_t mode, const struct fs_ca
 {
     int rc = 0;
 
-    jnl_begin(fs);
+    rc = jnl_begin(fs);
+    if (rc < 0) {
+        return rc;
+    }
     rc = create_op(fs, path, mode, who, ino);
     return finish_tx(fs, rc);
 }
@@ -445,7 +463,10 @@ int fs_mkdir(struct fs *fs, const char *path, uint32_t mode, const struct fs_cal
 {
     int rc = 0;
 
-    jnl_begin(fs);
+    rc = jnl_begin(fs);
+    if (rc < 0) {
+        return rc;
+    }
     rc = mkdir_op(fs, path, mode, who);
     return finish_tx(fs, rc);
 }
@@ -454,7 +475,10 @@ int fs_unlink(struct fs *fs, const char *path)
 {
     int rc = 0;
 
-    jnl_begin(fs);
+    rc = jnl_begin(fs);
+    if (rc < 0) {
+        return rc;
+    }
     rc = unlink_op(fs, path);
     return finish_tx(fs, rc);
 }
@@ -463,7 +487,10 @@ int fs_rmdir(struct fs *fs, const char *path)
 {
     int rc = 0;
 
-    jnl_begin(fs);
+    rc = jnl_begin(fs);
+    if (rc < 0) {
+        return rc;
+    }
     rc = rmdir_op(fs, path);
     return finish_tx(fs, rc);
 }
@@ -472,7 +499,10 @@ int fs_chmod(struct fs *fs, const char *path, uint32_t mode)
 {
     int rc = 0;
 
-    jnl_begin(fs);
+    rc = jnl_begin(fs);
+    if (rc < 0) {
+        return rc;
+    }
     rc = chmod_op(fs, path, mode);
     return finish_tx(fs, rc);
 }
@@ -481,7 +511,10 @@ int fs_chown(struct fs *fs, const char *path, uint32_t uid, uint32_t gid)
 {
     int rc = 0;
 
-    jnl_begin(fs);
+    rc = jnl_begin(fs);
+    if (rc < 0) {
+        return rc;
+    }
     rc = chown_op(fs, path, uid, gid);
     return finish_tx(fs, rc);
 }
@@ -490,7 +523,10 @@ int fs_utimens(struct fs *fs, const char *path, const struct timespec times[2])
 {
     int rc = 0;
 
-    jnl_begin(fs);
+    rc = jnl_begin(fs);
+    if (rc < 0) {
+        return rc;
+    }
     rc = utimens_op(fs, path, times);
     return finish_tx(fs, rc);
 }

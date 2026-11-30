@@ -12,6 +12,26 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*
+ * Empty the quarantine except for the ranges freed by a transaction that is still
+ * open (a checkpoint for space during jnl_commit, or for balloc): that transaction's
+ * copies are not home yet, so its freed blocks must still not be reused.
+ */
+static void keep_open_tx_quarantine(struct journal *j)
+{
+    uint32_t keep = 0;
+    uint32_t i = 0;
+
+    if (j->in_tx) {
+        keep = j->quarantine_count - j->tx_quarantine_start;
+        for (i = 0; i < keep; i++) {
+            j->quarantine[i] = j->quarantine[j->tx_quarantine_start + i];
+        }
+    }
+    j->quarantine_count = keep;
+    j->tx_quarantine_start = 0;
+}
+
 int jnl_checkpoint(struct fs *fs)
 {
     struct journal *j = &fs->jnl;
@@ -22,6 +42,9 @@ int jnl_checkpoint(struct fs *fs)
 
     if (!j->loaded || fs->readonly) {
         return 0;
+    }
+    if (j->failed) {
+        return -EIO;
     }
 
     /* 1. Every committed block to its home location, then flush. */
@@ -64,7 +87,7 @@ int jnl_checkpoint(struct fs *fs)
     /* 3. Nothing is waiting any more: no copies, no quarantine, head at s_first. */
     LOG_INFO("journal: checkpoint wrote %u blocks home", j->checkpoint.count);
     bc_list_clear(&j->checkpoint);
-    j->quarantine_count = 0;
+    keep_open_tx_quarantine(j);
     j->head = j->first;
     return 0;
 }
@@ -110,4 +133,15 @@ bool jnl_is_quarantined(const struct fs *fs, uint64_t blk)
         }
     }
     return false;
+}
+
+bool jnl_has_committed_quarantine(const struct fs *fs)
+{
+    const struct journal *j = &fs->jnl;
+    uint32_t committed = j->quarantine_count;
+
+    if (j->in_tx) {
+        committed = j->tx_quarantine_start;
+    }
+    return committed > 0u;
 }

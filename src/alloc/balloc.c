@@ -101,7 +101,9 @@ static int take_run(struct fs *fs, const struct run *r, uint8_t *bitmap)
     return rc;
 }
 
-int balloc(struct fs *fs, uint64_t goal, uint32_t want, uint64_t *start, uint32_t *got)
+/* One search of the bitmaps (steps 1 to 3 of balloc). */
+static int balloc_once(struct fs *fs, uint64_t goal, uint32_t want, uint64_t *start,
+                       uint32_t *got)
 {
     uint32_t first_data = le32(fs->sb.s_first_data_block);
     uint32_t blocks_per_group = le32(fs->sb.s_blocks_per_group);
@@ -178,6 +180,25 @@ int balloc(struct fs *fs, uint64_t goal, uint32_t want, uint64_t *start, uint32_
     LOG_DEBUG("balloc: goal %llu want %u -> %llu + %u", (unsigned long long)goal, want,
               (unsigned long long)*start, *got);
     return 0;
+}
+
+int balloc(struct fs *fs, uint64_t goal, uint32_t want, uint64_t *start, uint32_t *got)
+{
+    int rc = balloc_once(fs, goal, want, start, got);
+
+    /*
+     * Blocks freed by committed transactions wait in quarantine until a checkpoint
+     * (2.3), so a full disk may only look full: checkpoint once and search again.
+     */
+    if (rc == -ENOSPC && jnl_has_committed_quarantine(fs)) {
+        LOG_INFO("balloc: no free block outside the quarantine; checkpointing");
+        rc = jnl_checkpoint(fs);
+        if (rc < 0) {
+            return rc;
+        }
+        rc = balloc_once(fs, goal, want, start, got);
+    }
+    return rc;
 }
 
 /* Free the blocks [bit, bit + len) of group g. */

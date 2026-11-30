@@ -92,7 +92,7 @@ static void test_abort_commit_checkpoint(void)
     free_before = sb_free_blocks_count(&fs.sb);
 
     /* Abort: the transaction's blocks and the in-memory counts are dropped. */
-    jnl_begin(&fs);
+    CHECK_EQ(jnl_begin(&fs), 0);
     CHECK_EQ(balloc(&fs, target, 1, &blk, &got), 0);
     CHECK(sb_free_blocks_count(&fs.sb) == free_before - 1u);
     jnl_abort(&fs);
@@ -102,7 +102,7 @@ static void test_abort_commit_checkpoint(void)
     CHECK(memcmp(block, disk, 4096) == 0);
 
     /* Commit: reads see the new bitmap; the home block keeps the old one (2.4). */
-    jnl_begin(&fs);
+    CHECK_EQ(jnl_begin(&fs), 0);
     CHECK_EQ(balloc(&fs, target, 1, &blk, &got), 0);
     target = blk;
     CHECK_EQ(jnl_commit(&fs), 0);
@@ -114,7 +114,7 @@ static void test_abort_commit_checkpoint(void)
     CHECK(be32(fs.jnl.jsb.s_start) != 0u);
 
     /* Quarantine: the freed block is not given out again before the checkpoint. */
-    jnl_begin(&fs);
+    CHECK_EQ(jnl_begin(&fs), 0);
     CHECK_EQ(bfree(&fs, blk, 1), 0);
     CHECK(jnl_is_quarantined(&fs, blk));
     CHECK_EQ(balloc(&fs, target, 1, &blk, &got), 0);
@@ -131,8 +131,44 @@ static void test_abort_commit_checkpoint(void)
     CHECK_EQ(bc_read(&fs, gd_block_bitmap(&fs, 2), block), 0);
     CHECK(memcmp(block, disk, 4096) == 0);
 
+    /* A checkpoint inside an open transaction keeps that transaction's quarantine. */
+    CHECK_EQ(jnl_begin(&fs), 0);
+    CHECK_EQ(balloc(&fs, target, 1, &blk, &got), 0);
+    CHECK_EQ(jnl_commit(&fs), 0);
+    CHECK(!jnl_has_committed_quarantine(&fs));
+    CHECK_EQ(jnl_begin(&fs), 0);
+    CHECK_EQ(bfree(&fs, blk, 1), 0);
+    CHECK(!jnl_has_committed_quarantine(&fs));
+    CHECK_EQ(jnl_checkpoint(&fs), 0);
+    CHECK(jnl_is_quarantined(&fs, blk));
+    CHECK_EQ(jnl_commit(&fs), 0);
+    CHECK(jnl_has_committed_quarantine(&fs));
+    CHECK_EQ(jnl_checkpoint(&fs), 0);
+    CHECK(!jnl_is_quarantined(&fs, blk));
+    CHECK(!jnl_has_committed_quarantine(&fs));
+
+    /* An aborted transaction's frees did not happen: no quarantine for them. */
+    CHECK_EQ(jnl_begin(&fs), 0);
+    CHECK_EQ(balloc(&fs, target, 1, &blk, &got), 0);
+    CHECK_EQ(jnl_commit(&fs), 0);
+    CHECK_EQ(jnl_begin(&fs), 0);
+    CHECK_EQ(bfree(&fs, blk, 1), 0);
+    CHECK(jnl_is_quarantined(&fs, blk));
+    jnl_abort(&fs);
+    CHECK(!jnl_is_quarantined(&fs, blk));
+    CHECK_EQ(jnl_begin(&fs), 0);
+    CHECK_EQ(bfree(&fs, blk, 1), 0);
+    CHECK_EQ(jnl_commit(&fs), 0);
+    CHECK_EQ(jnl_checkpoint(&fs), 0);
+
+    /* After a failed log write: no new transaction, no checkpoint. */
+    fs.jnl.failed = true;
+    CHECK_EQ(jnl_begin(&fs), -EROFS);
+    CHECK_EQ(jnl_checkpoint(&fs), -EIO);
+    fs.jnl.failed = false;
+
     /* After the checkpoint the block can be reused. */
-    jnl_begin(&fs);
+    CHECK_EQ(jnl_begin(&fs), 0);
     CHECK_EQ(balloc(&fs, target, 1, &blk, &got), 0);
     CHECK(blk == target);
     CHECK_EQ(bfree(&fs, blk, 1), 0);
