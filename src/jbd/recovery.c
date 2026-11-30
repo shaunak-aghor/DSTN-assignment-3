@@ -198,6 +198,12 @@ static int pass_scan(struct fs *fs, const struct log_info *log, uint32_t start, 
 
 /* ------------------------------------------------------------ PASS_REVOKE */
 
+/* True if sequence a is b or later; sequences wrap around at 2^32, as in JBD2. */
+static bool seq_at_or_after(uint32_t a, uint32_t b)
+{
+    return (int32_t)(a - b) >= 0;
+}
+
 static int revoke_add(struct revoke_table *table, uint64_t blk, uint32_t seq)
 {
     struct revoke *items = NULL;
@@ -206,7 +212,7 @@ static int revoke_add(struct revoke_table *table, uint64_t blk, uint32_t seq)
 
     for (i = 0; i < table->count; i++) {
         if (table->items[i].blk == blk) {
-            if (seq > table->items[i].seq) {
+            if (seq_at_or_after(seq, table->items[i].seq)) {
                 table->items[i].seq = seq;
             }
             return 0;
@@ -236,7 +242,7 @@ static bool is_revoked(const struct revoke_table *table, uint64_t blk, uint32_t 
     uint32_t i = 0;
 
     for (i = 0; i < table->count; i++) {
-        if (table->items[i].blk == blk && table->items[i].seq >= seq) {
+        if (table->items[i].blk == blk && seq_at_or_after(table->items[i].seq, seq)) {
             return true;
         }
     }
@@ -300,9 +306,13 @@ static int pass_revoke(struct fs *fs, const struct log_info *log, uint32_t start
                 j = log_next(log, j);
             }
         } else if (type == JBD2_REVOKE_BLOCK) {
-            if (!log->csum_v3 || block_checksum_ok(log, buf, log->block_size - TAIL_SIZE)) {
-                rc = read_revoke_block(log, buf, cur, table);
+            /* A bad revoke block in a complete transaction: replaying could undo a free. */
+            if (log->csum_v3 && !block_checksum_ok(log, buf, log->block_size - TAIL_SIZE)) {
+                LOG_ERR("recovery: bad checksum of the revoke block at log block %u", j);
+                rc = -EIO;
+                break;
             }
+            rc = read_revoke_block(log, buf, cur, table);
             j = log_next(log, j);
         } else {
             done++;
@@ -355,10 +365,10 @@ static int replay_tag(void *arg, uint32_t i, uint64_t home, uint32_t flags, uint
         crc = crc32c(log->csum_seed, seq_be, sizeof(seq_be));
         crc = crc32c(crc, ctx->copy, log->block_size);
         if (crc != checksum) {
+            /* The transaction is committed, so a bad copy means the log is damaged. */
             LOG_ERR("recovery: bad checksum of the copy of block %llu in transaction %u",
                     (unsigned long long)home, ctx->seq);
-            ctx->skipped++;
-            return 0;
+            return -EIO;
         }
     }
     /* Undo the escape: the first 4 bytes were the magic number (2.3). */
@@ -489,7 +499,18 @@ int jnl_recover(struct fs *fs, const uint64_t *map, uint32_t count, uint32_t *re
         return 0;
     }
 
+    /* Check the superblock and the features before anything is written. */
     incompat = be32(jsb.s_feature_incompat);
+    if ((incompat & ~JNL_KNOWN_INCOMPAT) != 0u) {
+        LOG_ERR("recovery: unsupported journal features 0x%x", incompat);
+        free(block);
+        return -ENOTSUP;
+    }
+    if ((incompat & JBD2_FEATURE_INCOMPAT_CSUM_V3) != 0u && !jnl_jsb_checksum_ok(&jsb)) {
+        LOG_ERR("recovery: journal superblock checksum mismatch");
+        free(block);
+        return -EIO;
+    }
     log.map = map;
     log.maxlen = be32(jsb.s_maxlen);
     log.first = be32(jsb.s_first);

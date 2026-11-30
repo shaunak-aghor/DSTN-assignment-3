@@ -78,4 +78,37 @@ assert_fsck_clean "$img"
 assert_debugfs_type "$img" /first directory
 [ -z "$(debugfs_ino "$img" /second)" ] || fail "the incomplete transaction was replayed"
 [ -z "$(debugfs_ino "$WORK_DIR/reference.img" /second)" ] || fail "e2fsck disagrees"
+
+# A damaged log must not be half-replayed: the mount fails and the log stays.
+log_kept() {
+    ! debugfs -R logdump "$1" 2>/dev/null | grep -q "Journal starts at block 0"
+}
+crashed_image() {
+    local img
+    img=$(fresh_image)
+    mount_fs "$img"
+    mkdir "$MNT/a"
+    crash_daemon
+    echo "$img"
+}
+
+# --- 4. a logged copy in a committed transaction is damaged ------------------------
+img=$(crashed_image)
+# The first copy follows the first descriptor block.
+desc_j=$(debugfs -R logdump "$img" 2>/dev/null \
+         | sed -n 's/.*type 1 (descriptor block) at block \([0-9]*\).*/\1/p' | head -1)
+[ -n "$desc_j" ] || fail "no descriptor block in the log"
+copy_j=$((desc_j + 1))
+disk_block=$(debugfs -R "bmap <8> $copy_j" "$img" 2>/dev/null)
+printf 'XXXX' | dd of="$img" bs=1 seek=$((disk_block * 4096 + 100)) conv=notrunc status=none
+if "$DAEMON" "$img" "$MNT" -f >/dev/null 2>&1; then fail "mounted with a damaged copy"; fi
+log_kept "$img" || fail "the log was cleared after a damaged copy"
+
+# --- 5. the journal superblock is damaged ------------------------------------------
+img=$(crashed_image)
+jsb_block=$(debugfs -R "bmap <8> 0" "$img" 2>/dev/null)
+printf '\xff' | dd of="$img" bs=1 seek=$((jsb_block * 4096 + 0x18)) conv=notrunc status=none
+if "$DAEMON" "$img" "$MNT" -f >/dev/null 2>&1; then fail "mounted with a damaged journal sb"; fi
+cmp -s <(printf '\xff') <(dd if="$img" bs=1 skip=$((jsb_block * 4096 + 0x18)) count=1 \
+    status=none) || fail "the damaged journal superblock was rewritten"
 pass
