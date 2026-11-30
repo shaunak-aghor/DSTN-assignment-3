@@ -113,3 +113,19 @@ What is not implemented
 
 - Extent trees of depth > 1: only depth 0 (4 inline extents) and depth 1 (up to 4 leaf blocks) work (files needing depth 2 fail)
 - Slow symlinks (60 bytes or longer) cant be created, although reading existing ones works.
+
+
+Contributions
+-------------
+
+Sudeep Kalvakuntla (2023A8PS1248G):
+- Disk layer, checksums, and allocation (ext4.h, disk.h, disk.c): on-disk helpers, CRC32C checksums, superblock loading and group 1 backup recovery, inode table read/write, UNINIT bitmap setup, and block/inode allocation.
+- Backup utility (ext4backup.c): saving allocated blocks and restoring an image from backup.
+
+Shaunak Hrishikesh Aghor (2023A3PS0220G):
+- Directories and paths (dir.h, dir.c): linear directory iteration/lookup, adding and removing entries with checksum tails, initializing . and .., and path resolution.
+- Filesystem operations and build scripts (ops.h, ops.c, Makefile, scripts/mkimg.sh): getattr, read, write, truncate, create, mkdir, unlink, rmdir, rename, link, symlink, readlink, chmod, chown, utimens, and image setup.
+
+Shreya Baid (2023B3A70876G):
+- Extent trees (disk.c): depth 0 and depth 1 extent mapping, leaf splitting, leaf checksums, and truncation.
+- Journaling and FUSE integration (journal.h, journal.c, main.c, readme.txt): metadata transaction buffering, CSUM_V3 commit/checkpoint/rollback, mount-time recovery, FUSE callbacks, testing, and documentation.
