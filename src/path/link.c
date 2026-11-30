@@ -63,8 +63,11 @@ int do_link(struct fs *fs, const char *existing_path, const char *new_path)
     }
     rc = dir_add(fs, parent, name, ino, dir_file_type(le16(inode.i_mode)));
     if (rc < 0) {
-        set_le16(&inode.i_links_count, (uint16_t)links);
-        inode_write(fs, ino, &inode);
+        /* Put the count back only if the name really is not there. */
+        if (dir_lookup(fs, parent, name, &existing) == -ENOENT) {
+            set_le16(&inode.i_links_count, (uint16_t)links);
+            inode_write(fs, ino, &inode);
+        }
         return rc;
     }
     return 0;
