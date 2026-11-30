@@ -8,7 +8,7 @@
 #define CTIME 2
 #define MTIME 4
 
-/* Set the chosen timestamps (seconds and nanoseconds) to ts. */
+// update chosen inode timestamps (sec + nsec)
 static void set_times(uint8_t *in, int which, struct timespec ts)
 {
     uint32_t extra = (uint32_t)ts.tv_nsec << 2;
@@ -54,7 +54,7 @@ static void add_links(uint32_t ino, int delta)
     iwrite(ino, in);
 }
 
-/* Allocate and fill a new inode (not yet written). */
+// allocate and init a new inode (still needs iwrite)
 static int new_inode(mode_t mode, uid_t uid, gid_t gid, uint8_t *in, uint32_t *ino)
 {
     *ino = ialloc(S_ISDIR(mode));
@@ -77,7 +77,7 @@ static int new_inode(mode_t mode, uid_t uid, gid_t gid, uint8_t *in, uint32_t *i
     return 0;
 }
 
-/* Free an inode and all its blocks. */
+// release all data blocks and free the inode
 static void drop_inode(uint32_t ino, uint8_t *in)
 {
     if (r32(in, 32) & EXTENTS_FL)
@@ -161,7 +161,7 @@ int op_write(const char *path, const char *buf, size_t size, off_t off)
         if (n > size - done)
             n = size - done;
         if (!p) {
-            /* A hole: allocate a block next to the previous one. */
+            // hole here, alloc a block close to prev
             uint32_t goal = lblk ? bmap(in, lblk - 1) + 1 : ((ino - 1) / F.ipg) * F.bpg;
             p = balloc(goal);
             if (!p)
@@ -193,7 +193,7 @@ int op_truncate(const char *path, off_t size)
         return rc;
     iread(ino, in);
     ext_truncate(in, (size + BS - 1) / BS);
-    /* Zero the rest of the last block, so a later extend reads zeros. */
+    // zero tail of last block so extending later doesnt leak old data
     p = bmap(in, size / BS);
     if (size % BS && p) {
         bread(p, blk);
@@ -205,7 +205,7 @@ int op_truncate(const char *path, off_t size)
     return iwrite(ino, in);
 }
 
-/* Shared by create, mkdir and symlink: check the name, then make the inode. */
+// common helper for create/mkdir/symlink
 static int make(const char *path, mode_t mode, uid_t uid, gid_t gid, uint8_t *in,
                 uint32_t *ino, uint32_t *dir, char *name)
 {
@@ -365,18 +365,18 @@ int op_rename(const char *from, const char *to)
     if (old == ino)
         return 0;
     iread(ino, in);
-    /* Step 1: remove what the new name points to. */
+    /* remove existing target if there is one */
     if (old) {
         rc = S_ISDIR(r16(in, 0)) ? op_rmdir(to) : op_unlink(to);
         if (rc < 0)
             return rc;
     }
-    /* Step 2: add the new name, remove the old one. */
+    /* link new path and unlink old one */
     rc = dir_add(tdir, tname, ino, file_type(r16(in, 0)));
     if (rc < 0)
         return rc;
     dir_remove(fdir, fname);
-    /* Step 3: a directory that changed parent gets a new "..". */
+    // fix .. entry if directory moved to another parent
     if (S_ISDIR(r16(in, 0)) && fdir != tdir) {
         dir_set_parent(ino, tdir);
         add_links(fdir, -1);

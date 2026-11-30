@@ -8,7 +8,7 @@
 
 struct fs F;
 
-/* CRC32C (Castagnoli), bit by bit, without the final inversion (as ext4 uses it). */
+// bit by bit CRC32C without final invert (thats what ext4 uses)
 uint32_t crc32c(uint32_t crc, const void *buf, size_t len)
 {
     const uint8_t *p = buf;
@@ -21,7 +21,7 @@ uint32_t crc32c(uint32_t crc, const void *buf, size_t len)
     return crc;
 }
 
-/* Read one block from the image. */
+/* read 1 block from image */
 int bread(uint32_t blk, void *buf)
 {
     if (pread(F.fd, buf, BS, (off_t)blk * BS) != BS)
@@ -29,7 +29,7 @@ int bread(uint32_t blk, void *buf)
     return 0;
 }
 
-/* Write one block to the image. */
+/* write 1 block to image */
 int bwrite(uint32_t blk, const void *buf)
 {
     if (pwrite(F.fd, buf, BS, (off_t)blk * BS) != BS)
@@ -37,19 +37,19 @@ int bwrite(uint32_t blk, const void *buf)
     return 0;
 }
 
-/* Pointer to the 32-byte descriptor of group g. */
+// get 32-byte group desriptor for g
 uint8_t *gd(uint32_t g)
 {
     return F.gdt + g * 32;
 }
 
-/* Superblock checksum: CRC32C of everything before the checksum field. */
+// superblock checksum over everything before s_checksum
 void sb_csum(void)
 {
     w32(F.sb, 0x3FC, crc32c(~0u, F.sb, 0x3FC));
 }
 
-/* Group descriptor checksum: low 16 bits of CRC32C(seed, group number, descriptor). */
+// group desc checksum is low 16 bits of crc32c(seed, group, gd)
 void gd_csum(uint32_t g)
 {
     uint8_t *d = gd(g);
@@ -66,7 +66,7 @@ static int sb_ok(const uint8_t *sb)
     return r16(sb, 56) == 0xEF53 && r32(sb, 0x3FC) == crc32c(~0u, sb, 0x3FC);
 }
 
-/* Copy the backup superblock of group 1 over the damaged primary one. */
+// restore primary superblock from group 1 backup
 static int restore_sb(void)
 {
     uint32_t sizes[3] = {8192, 16384, 32768};
@@ -82,7 +82,7 @@ static int restore_sb(void)
     return 0;
 }
 
-/* Read the superblock and the group descriptors again from the image. */
+// reload superblock and GDT from disk
 void reload_meta(void)
 {
     if (pread(F.fd, F.sb, 1024, 1024) != 1024)
@@ -98,7 +98,7 @@ static void write_sb(void)
     fsync(F.fd);
 }
 
-/* Open the image and load the superblock and descriptors; restore a damaged superblock. */
+// open image and load sb + group descriptors (try backup if primary is bad)
 int fs_load(const char *path, int writable)
 {
     int restored = 0;
@@ -120,7 +120,7 @@ int fs_load(const char *path, int writable)
     F.seed = crc32c(~0u, F.sb + 104, 16);
     bread(1, F.gdt);
     if (restored) {
-        /* The backup's free counts are old: sum them from the descriptors. */
+        // backups free counts might be stale so recompute from GDT
         uint32_t blocks = 0, inodes = 0;
         for (uint32_t g = 0; g < F.groups; g++) {
             blocks += r16(gd(g), 12);
@@ -136,7 +136,7 @@ int fs_load(const char *path, int writable)
     return 0;
 }
 
-/* Mount sequence: superblock, descriptors, journal recovery, then mark as mounted. */
+// mount image: load sb/gdt, run journal recovery, set dirty flag
 int fs_open(const char *path)
 {
     int rc = fs_load(path, 1);
@@ -152,7 +152,7 @@ int fs_open(const char *path)
     return 0;
 }
 
-/* Clean unmount: clear the "needs recovery" flag. */
+// clear needs recovery flag on clean unmount
 void fs_close(void)
 {
     w32(F.sb, 96, r32(F.sb, 96) & ~0x4u);
@@ -161,7 +161,7 @@ void fs_close(void)
     fprintf(stderr, "unmount: image closed cleanly\n");
 }
 
-/* Seed for inode and directory checksums: CRC32C(seed, inode number, generation). */
+/* per-inode csum seed from fs seed, ino and generation */
 uint32_t inode_seed(uint32_t ino, const uint8_t *in)
 {
     uint32_t gen = r32(in, 100);
@@ -170,7 +170,7 @@ uint32_t inode_seed(uint32_t ino, const uint8_t *in)
     return crc32c(crc, &gen, 4);
 }
 
-/* Block and offset of an inode in the inode table. */
+// find block and byte offset of an inode
 static void ipos(uint32_t ino, uint32_t *blk, uint32_t *off)
 {
     uint32_t g = (ino - 1) / F.ipg;
@@ -180,7 +180,7 @@ static void ipos(uint32_t ino, uint32_t *blk, uint32_t *off)
     *off = (i * ISIZE) % BS;
 }
 
-/* Read inode ino into in (ISIZE bytes). */
+// read inode into buf
 int iread(uint32_t ino, uint8_t *in)
 {
     uint8_t blk[BS];
@@ -193,7 +193,7 @@ int iread(uint32_t ino, uint8_t *in)
     return 0;
 }
 
-/* Set the inode checksum and write inode ino. */
+// update inode csum and write it back
 int iwrite(uint32_t ino, uint8_t *in)
 {
     uint8_t blk[BS];
@@ -219,7 +219,7 @@ static int is_power(uint32_t g, uint32_t base)
     return p == g;
 }
 
-/* Groups 0, 1 and powers of 3, 5, 7 hold a superblock backup (sparse_super). */
+// sparse_super groups: 0, 1, and powers of 3, 5, 7
 static int has_super(uint32_t g)
 {
     return g <= 1 || is_power(g, 3) || is_power(g, 5) || is_power(g, 7);
@@ -237,7 +237,7 @@ static void set_bit(uint8_t *bm, uint32_t i)
     bm[i / 8] |= (uint8_t)(1u << (i % 8));
 }
 
-/* Load a block (inodes = 0) or inode (inodes = 1) bitmap; build it if the group is UNINIT. */
+// load block/inode bitmap, or init it if group has UNINIT flag
 void load_bitmap(uint32_t g, int inodes, uint8_t *buf)
 {
     uint8_t *d = gd(g);
@@ -250,7 +250,7 @@ void load_bitmap(uint32_t g, int inodes, uint8_t *buf)
     }
     memset(buf, 0, BS);
     if (!inodes) {
-        /* Mark the superblock backup, descriptors, bitmaps and inode table as used. */
+        // mark sb backup, gdt, bitmaps and inode table blocks used
         if (has_super(g)) {
             set_bit(buf, 0);
             set_bit(buf, 1);
@@ -264,7 +264,7 @@ void load_bitmap(uint32_t g, int inodes, uint8_t *buf)
         set_bit(buf, i);
 }
 
-/* Write a bitmap, set its checksum in the descriptor and clear the UNINIT flag. */
+// write bitmap back, update csum and clear UNINIT
 static void store_bitmap(uint32_t g, int inodes, uint8_t *buf)
 {
     uint8_t *d = gd(g);
@@ -275,7 +275,7 @@ static void store_bitmap(uint32_t g, int inodes, uint8_t *buf)
     w16(d, 18, r16(d, 18) & ~(inodes ? 1 : 2));
 }
 
-/* Allocate one block, searching from goal; returns 0 if the disk is full. */
+// allcoate a free block starting near goal, 0 if full
 uint32_t balloc(uint32_t goal)
 {
     uint8_t buf[BS];
@@ -306,7 +306,7 @@ uint32_t balloc(uint32_t goal)
     return 0;
 }
 
-/* Free len blocks starting at blk (all in one group). */
+// free len contiguous blocks (assumed in same group)
 void bfree(uint32_t blk, uint32_t len)
 {
     uint8_t buf[BS];
@@ -323,7 +323,7 @@ void bfree(uint32_t blk, uint32_t len)
     w32(F.sb, 12, r32(F.sb, 12) + len);
 }
 
-/* Allocate an inode number; returns 0 if there is none left. */
+// pick a free inode, returns 0 when none left
 uint32_t ialloc(int is_dir)
 {
     uint8_t buf[BS];
@@ -343,7 +343,7 @@ uint32_t ialloc(int is_dir)
             w32(F.sb, 16, r32(F.sb, 16) - 1);
             if (is_dir)
                 w16(d, 16, r16(d, 16) + 1);
-            /* Inodes past the "unused" mark are not checked by e2fsck: move the mark. */
+            // bump unused inodes count so e2fsck doesnt complain
             if (i >= F.ipg - r16(d, 28))
                 w16(d, 28, F.ipg - i - 1);
             return g * F.ipg + i + 1;
@@ -352,7 +352,7 @@ uint32_t ialloc(int is_dir)
     return 0;
 }
 
-/* Free inode ino. */
+/* free an inode */
 void ifree(uint32_t ino, int is_dir)
 {
     uint8_t buf[BS];
@@ -380,7 +380,7 @@ void set_isize(uint8_t *in, uint64_t size)
     w32(in, 108, (uint32_t)(size >> 32));
 }
 
-/* Physical block of logical block lblk, from the (up to 4) extents in the inode; 0 = hole. */
+// lookup physical block for lblk from inline extents (0 = hole)
 uint32_t bmap(const uint8_t *in, uint32_t lblk)
 {
     const uint8_t *h = in + 40;
@@ -394,7 +394,7 @@ uint32_t bmap(const uint8_t *in, uint32_t lblk)
     return 0;
 }
 
-/* Map lblk to pblk: grow an adjacent extent, or insert a new one in order. */
+// map lblk -> pblk by extending an existing extent or inserting new one
 int ext_add(uint8_t *in, uint32_t lblk, uint32_t pblk)
 {
     uint8_t *h = in + 40;
@@ -423,7 +423,7 @@ int ext_add(uint8_t *in, uint32_t lblk, uint32_t pblk)
     return 0;
 }
 
-/* Free every block at or after logical block nblocks. */
+// truncate extents and free blocks past nblocks
 void ext_truncate(uint8_t *in, uint32_t nblocks)
 {
     uint8_t *h = in + 40;

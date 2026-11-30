@@ -1,7 +1,7 @@
 #ifndef JOURNAL_H
 #define JOURNAL_H
 
-/* Metadata transactions, JBD2 commit and checkpoint, recovery. */
+// metadata txns, jbd2 commit/checkpoint and recovery
 
 #include "ext4.h"
 

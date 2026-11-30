@@ -1,7 +1,7 @@
 #ifndef OPS_H
 #define OPS_H
 
-/* File system operations used by the FUSE callbacks. */
+// fs operations called from FUSE
 
 #include "ext4.h"
 

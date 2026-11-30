@@ -1,7 +1,7 @@
 #ifndef DIR_H
 #define DIR_H
 
-/* Directory entries and path lookup. */
+// directory entries and path resolving
 
 #include "ext4.h"
 

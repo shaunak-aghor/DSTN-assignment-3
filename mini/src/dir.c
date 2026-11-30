@@ -4,9 +4,9 @@
 #include "disk.h"
 #include "journal.h"
 
-/* Directory entry: inode (0), rec_len (4), name_len (6), file type (7), name (8). */
+// ext4 dir entry offsets: inode(0) rec_len(4) name_len(6) file_type(7) name(8)
 
-/* Space an entry with a name of len bytes needs, rounded up to 4. */
+/* entry size aligned to 4 bytes */
 static uint32_t entry_size(uint32_t len)
 {
     return (8 + len + 3) & ~3u;
@@ -23,7 +23,7 @@ static void put_entry(uint8_t *e, uint32_t ino, uint32_t rec, const char *name, 
     memcpy(e + 8, name, len);
 }
 
-/* Set the 12-byte checksum tail at the end of a directory block and write it. */
+// write 12-byte dir block checkusm tail and flush
 static int dir_write(uint32_t dir, uint32_t blk, uint8_t *buf)
 {
     uint8_t in[ISIZE];
@@ -36,7 +36,7 @@ static int dir_write(uint32_t dir, uint32_t blk, uint8_t *buf)
     return mwrite(blk, buf);
 }
 
-/* Call cb(name, ino, arg) for every entry of directory dir; stop when cb returns non-zero. */
+// iterate all entries in dir until cb returns nonzero
 int dir_iter(uint32_t dir, dir_cb cb, void *arg)
 {
     uint8_t in[ISIZE], buf[BS];
@@ -76,7 +76,7 @@ static int find_cb(const char *name, uint32_t ino, void *arg)
     return 1;
 }
 
-/* Inode of name in directory dir, or 0. */
+// find inode for name in dir (0 if missing)
 uint32_t dir_lookup(uint32_t dir, const char *name)
 {
     struct find f = {name, 0};
@@ -85,7 +85,7 @@ uint32_t dir_lookup(uint32_t dir, const char *name)
     return f.ino;
 }
 
-/* Add an entry: split an entry with enough slack, or append a new block. */
+// add dir entry by splitting slack space or adding new block
 int dir_add(uint32_t dir, const char *name, uint32_t ino, int type)
 {
     uint8_t in[ISIZE], buf[BS];
@@ -123,7 +123,7 @@ int dir_add(uint32_t dir, const char *name, uint32_t ino, int type)
     return dir_write(dir, p, buf);
 }
 
-/* Remove an entry: the previous entry takes its space, or its inode becomes 0. */
+// delete dir entry and merge space into prev entry (or zero inode)
 int dir_remove(uint32_t dir, const char *name)
 {
     uint8_t in[ISIZE], buf[BS];
@@ -149,7 +149,7 @@ int dir_remove(uint32_t dir, const char *name)
     return -ENOENT;
 }
 
-/* Give a new directory its first block with "." and "..". */
+// init first block of new dir with . and ..
 int dir_init(uint32_t dir, uint32_t parent)
 {
     uint8_t in[ISIZE], buf[BS];
@@ -168,7 +168,7 @@ int dir_init(uint32_t dir, uint32_t parent)
     return dir_write(dir, p, buf);
 }
 
-/* Point ".." of directory dir at a new parent. */
+// update .. pointer in dir
 int dir_set_parent(uint32_t dir, uint32_t parent)
 {
     uint8_t in[ISIZE], buf[BS];
@@ -181,7 +181,7 @@ int dir_set_parent(uint32_t dir, uint32_t parent)
     return dir_write(dir, p, buf);
 }
 
-/* Inode of an absolute path. */
+/* resolve full path to inode */
 int resolve(const char *path, uint32_t *ino)
 {
     char buf[4096];
@@ -199,7 +199,7 @@ int resolve(const char *path, uint32_t *ino)
     return 0;
 }
 
-/* Parent directory inode and last name of a path. */
+// split path into parent dir inode and basename
 int resolve_parent(const char *path, uint32_t *dir, char *name)
 {
     char buf[4096];

@@ -7,13 +7,13 @@
 
 #define JMAGIC 0xC03B3998u
 
-/* Disk block of journal block j. */
+/* map journal block index j to disk block */
 static uint32_t jblk(uint32_t j)
 {
     return bmap(F.jinode, j);
 }
 
-/* Read a metadata block: the running transaction's copy if it has one, else the disk. */
+// read metadata block from current txn buffer if dirty, otherwise disk
 int mread(uint32_t blk, void *buf)
 {
     for (int i = 0; i < F.ntx; i++) {
@@ -25,7 +25,7 @@ int mread(uint32_t blk, void *buf)
     return bread(blk, buf);
 }
 
-/* Write a metadata block into the running transaction. */
+// stage modified metadata block in current txn
 int mwrite(uint32_t blk, const void *buf)
 {
     int i = 0;
@@ -50,7 +50,7 @@ static void clear_tx(void)
     F.ntx = 0;
 }
 
-/* Write the journal superblock with its checksum, then flush. */
+// update journal sb csum and write it out
 static void jsb_write(void)
 {
     wb32(F.jsb, 0xFC, 0);
@@ -67,7 +67,7 @@ static void header(uint8_t *blk, uint32_t type)
     wb32(blk, 8, F.tid);
 }
 
-/* If the log holds a committed transaction, copy its blocks home. Returns 1 if replayed. */
+// replay committed txn from journal if present, returns 1 if anything replayed
 static int recover(void)
 {
     uint8_t desc[BS], buf[BS];
@@ -83,14 +83,14 @@ static int recover(void)
     fprintf(stderr, "journal: log is not empty (starts at block %u), recovering\n", start);
     bread(jblk(start), desc);
     if (rb32(desc, 0) == JMAGIC && rb32(desc, 4) == 1 && rb32(desc, 8) == seq) {
-        /* Step 1: the tags of the descriptor. */
+        // collect block tags from descriptor
         while (!(flags & 8) && n < MAX_TX) {
             homes[n] = rb32(desc, off);
             flags = rb32(desc, off + 4);
             off += (flags & 2) ? 16 : 32;
             n++;
         }
-        /* Step 2: replay only if the commit block is there. */
+        // only replay if matching commit block exists
         bread(jblk(start + 1 + n), buf);
         if (rb32(buf, 0) == JMAGIC && rb32(buf, 4) == 2 && rb32(buf, 8) == seq) {
             for (uint32_t i = 0; i < n; i++) {
@@ -110,7 +110,7 @@ static int recover(void)
     return done;
 }
 
-/* Load the journal (inode 8), replay it if needed, and switch it to CSUM_V3. */
+// load journal inode 8, replay if dirty, enable CSUM_V3
 int jnl_open(void)
 {
     iread(JOURNAL_INO, F.jinode);
@@ -132,7 +132,7 @@ int jnl_open(void)
     return 0;
 }
 
-/* Commit the transaction to the log, then write it home and empty the log again. */
+// write txn to journal, checkpoint blocks home, then clear log
 static int commit(void)
 {
     uint8_t blk0[BS], desc[BS], cblk[BS];
@@ -150,13 +150,13 @@ static int commit(void)
     mwrite(0, blk0);
     n = F.ntx;
 
-    /* Step 1: file data is on disk, and the log start is recorded. */
+    // sync data blocks first and record log start
     fsync(F.fd);
     wb32(F.jsb, 28, pos);
     wb32(F.jsb, 24, F.tid);
     jsb_write();
 
-    /* Step 2: descriptor block and copies of the metadata blocks. */
+    // write descriptor block and logged copies of metadata
     header(desc, 1);
     for (int i = 0; i < n; i++) {
         uint32_t crc = crc32c(crc32c(F.jseed, &seq, 4), F.txdata[i], BS);
@@ -174,14 +174,14 @@ static int commit(void)
     bwrite(jblk(pos), desc);
     fsync(F.fd);
 
-    /* Step 3: the commit block makes the transaction durable. */
+    /* write commit block so txn is durable */
     header(cblk, 2);
     wb32(cblk, 0x34, (uint32_t)time(NULL));
     wb32(cblk, 16, crc32c(F.jseed, cblk, BS));
     bwrite(jblk(pos + 1 + n), cblk);
     fsync(F.fd);
 
-    /* Step 4: checkpoint: the blocks go home and the log is empty again. */
+    // checkpoint blocks to their real locations and reset journal
     for (int i = 0; i < n; i++)
         bwrite(F.txblk[i], F.txdata[i]);
     fsync(F.fd);
@@ -194,7 +194,7 @@ static int commit(void)
     return 0;
 }
 
-/* End an operation: commit on success, drop all changes on failure. */
+// finish op: commit on sucess, discard txn on error
 int fs_done(int rc)
 {
     if (rc < 0) {

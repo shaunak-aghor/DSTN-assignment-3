@@ -11,9 +11,9 @@
 #include "disk.h"
 #include "journal.h"
 
-/* Every callback that changes the image ends with fs_done: one operation, one transaction. */
+// mutating callbacks call fs_done at end so each op is 1 txn
 
-/* Print "what path: ok" or "what path: error message" and pass the result on. */
+// log operation outcome to stderr and return status
 static int report(int rc, const char *what, const char *path)
 {
     fprintf(stderr, "%s %s: %s\n", what, path, rc < 0 ? strerror(-rc) : "ok");
@@ -206,7 +206,7 @@ static const struct fuse_operations ops = {
     .destroy = x_destroy,
 };
 
-/* ext4fuse IMAGE MOUNTPOINT [FUSE options] */
+// usage: ext4fuse IMAGE MOUNTPOINT [FUSE options]
 int main(int argc, char *argv[])
 {
     char *args[64];
@@ -220,7 +220,7 @@ int main(int argc, char *argv[])
         fprintf(stderr, "cannot mount %s\n", argv[1]);
         return 1;
     }
-    /* FUSE gets everything except the image, plus single-threaded and permission checks. */
+    // strip image arg and pass -s and default_permissions to fuse
     args[n++] = argv[0];
     for (int i = 2; i < argc; i++)
         args[n++] = argv[i];

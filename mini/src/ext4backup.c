@@ -5,7 +5,7 @@
 
 #include "disk.h"
 
-/* Save only the used blocks: a header, then (block number, block data) pairs. */
+// dump only allocated blocks: header followed by (blkno, 4k data) pairs
 static int save(const char *image, const char *out)
 {
     uint8_t bm[BS], blk[BS];
@@ -45,7 +45,7 @@ static int save(const char *image, const char *out)
     return 0;
 }
 
-/* Rebuild an image: every saved block back at its place, the rest zero. */
+// restore image from backup file, everything else stays 0
 static int restore(const char *backup, const char *image)
 {
     uint8_t blk[BS];
